@@ -1,0 +1,25 @@
+.app-shell {
+  min-height: 100svh;
+  margin: 0;
+  display: grid;
+  place-content: center;
+  gap: 0.75rem;
+  text-align: center;
+  padding: 2rem;
+}
+
+.app-shell h1 {
+  margin: 0;
+  color: var(--text-h, #f3f4f6);
+  font-size: 2rem;
+}
+
+.app-shell p {
+  margin: 0;
+  max-width: 36rem;
+}
+
+.hint {
+  font-size: 0.9rem;
+  opacity: 0.75;
+}
