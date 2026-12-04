@@ -19,11 +19,11 @@ const drawings: Record<string, string> = {
   F1: 'M8 45a7 7 0 1 0 14 0 7 7 0 0 0-14 0zm34 0a7 7 0 1 0 14 0 7 7 0 0 0-14 0zM15 38l9-13h11m-13 18h14l9-24-5-4h-5m10 4h7m-7 0 4 19M19 25h12',
   F2: 'M8 34h48q-3 16-17 19H25Q11 50 8 34zm5-1q3-8 11-6 5-10 13-2 9-2 14 8M28 22 43 7m-5 15L53 9M23 55h18',
   F3: 'M16 26h33l8 21H8zM13 36h39m-26-10-3 21m15-21 3 21M32 47v9m-10 0h20M17 19v-5m0-7V4M6 14h4m14 0h4M9 7l3 3m10 0 3-3',
-  garage: 'M6 27 32 10l26 17M11 25v30h42V25M18 55V30h28v25m-28-18h28m-28 7h28m-28 7h28',
+  G1: 'M6 27 32 10l26 17M11 25v30h42V25M18 55V30h28v25m-28-18h28m-28 7h28m-28 7h28',
 }
 
 export function CardIcon({ id }: { id: string }) {
   return <svg viewBox="0 0 64 64" className="card-icon" aria-hidden="true">
-    <path d={drawings[id] ?? drawings.garage} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"/>
+    <path d={drawings[id] ?? drawings.G1} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"/>
   </svg>
 }

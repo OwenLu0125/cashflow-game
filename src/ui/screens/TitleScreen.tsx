@@ -1,5 +1,5 @@
-import { SCENARIOS } from '../game/engine'
-import type { ScenarioId } from '../game/engine'
+import { SCENARIOS } from '../game/useGame'
+import type { ScenarioId } from '../game/useGame'
 import { ProfessionArt } from '../art/ProfessionArt'
 import { GameButton } from '../components/GameButton'
 

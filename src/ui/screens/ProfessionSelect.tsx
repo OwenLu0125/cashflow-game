@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
-import { PROFESSIONS } from '../game/engine'
+import { PROFESSIONS } from '../game/viewModel'
 import { ProfessionArt } from '../art/ProfessionArt'
 import { GameButton } from '../components/GameButton'
 import { money, signed } from '../format'

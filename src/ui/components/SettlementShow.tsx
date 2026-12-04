@@ -1,7 +1,7 @@
 import { motion, useReducedMotion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { CardIcon } from '../art/CardIcon'
-import { cardById } from '../game/engine'
+import { cardView as cardById } from '../game/viewModel'
 import type { Settlement } from '../game/engine'
 import { money, multiplier, signed } from '../format'
 import { GameButton } from './GameButton'
