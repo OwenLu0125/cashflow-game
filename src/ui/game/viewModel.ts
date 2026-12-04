@@ -311,7 +311,8 @@ export function deriveView(s: E.GameState, settledFrom: E.GameState | null, log:
       : null,
     canSettle: av.canEndTurn,
     settleBlockedReason: s.status.kind !== 'playing' ? '遊戲已結束' : s.phase === 'event' ? '先處理事件' : undefined,
-    lastSettlement: settlementView(settledFrom, s),
+    // Only settlements played in this session are shown (a loaded fixture's old report is not replayed).
+    lastSettlement: settledFrom ? settlementView(settledFrom, s) : null,
     log,
   }
 }
