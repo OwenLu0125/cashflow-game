@@ -16,8 +16,9 @@ import { DEFAULT_CONFIG, validateConfig } from './config/index.ts'
 import { ceilDiv, floorDiv, isMoney } from './money.ts'
 import { nextInt, pickWeighted, seedToRngState } from './rng.ts'
 import {
-  availableCredit, buyPricing, cardDef, countTag, creditLimit, eventOptionEnabled,
-  expenses, interest, passiveBreakdown, rerollCost, saleProceeds, totalDebt,
+  buyDisabledReason, buyPricing, canAffordReroll, cardDef, countTag,
+  creditLimit, eventOptionEnabled, expenses, interest, isValidBorrowAmount, isValidRepayAmount,
+  passiveBreakdown, repayStep, rerollCost, saleProceeds, sellDisabledReason, totalDebt,
 } from './selectors.ts'
 import type {
   Cycle, DispatchResult, EngineError, EngineErrorCode, EventEffect, GameAction,
@@ -267,16 +268,16 @@ function resolveEvent(d: GameState, a: A<'RESOLVE_EVENT'>, c: GameConfig): Engin
 }
 
 function buyOffer(d: GameState, a: A<'BUY_OFFER'>, c: GameConfig): EngineError | null {
-  if (!Number.isInteger(a.offerIndex) || a.offerIndex < 0 || a.offerIndex >= d.market.offers.length)
-    return err('INVALID_ACTION', 'Bad offerIndex')
-  const cardId = d.market.offers[a.offerIndex]
-  if (cardId === null) return err('NOT_ALLOWED', 'Offer already bought this month')
+  const reason = buyDisabledReason(d, a.offerIndex, c)
+  if (reason === 'bad_index') return err('INVALID_ACTION', 'Bad offerIndex')
+  if (reason === 'sold_out') return err('NOT_ALLOWED', 'Offer already bought this month')
+  if (reason === 'board_full') return err('BOARD_FULL', 'Asset board is full; sell first')
+  if (reason === 'unique_owned') return err('NOT_ALLOWED', 'That card is limited to 1')
+  if (reason === 'insufficient_cash') return err('INSUFFICIENT_CASH', 'Not enough cash for the down payment')
+  if (reason === 'credit_limit') return err('CREDIT_LIMIT', 'Asset loan exceeds credit limit')
+  const cardId = d.market.offers[a.offerIndex]!
   const def = cardDef(cardId, c)
-  if (d.board.length >= d.boardSlots) return err('BOARD_FULL', 'Asset board is full; sell first')
-  if (def.unique && d.board.some((x) => x.cardId === cardId)) return err('NOT_ALLOWED', `${def.name} is limited to 1`)
   const { purchasePrice, downPayment, loan } = buyPricing(d, def, c)
-  if (d.cash < downPayment) return err('INSUFFICIENT_CASH', 'Not enough cash for the down payment')
-  if (loan > availableCredit(d, c)) return err('CREDIT_LIMIT', 'Asset loan exceeds credit limit')
   const uid = newUid(d, 'A')
   let loanId: string | null = null
   if (loan > 0) {
@@ -290,11 +291,12 @@ function buyOffer(d: GameState, a: A<'BUY_OFFER'>, c: GameConfig): EngineError |
 }
 
 function sellAsset(d: GameState, a: A<'SELL_ASSET'>, c: GameConfig): EngineError | null {
-  const asset = d.board.find((x) => x.uid === a.uid)
-  if (!asset) return err('INVALID_ACTION', `Unknown asset ${a.uid}`)
-  if (asset.boughtTurn >= d.turn) return err('NOT_ALLOWED', 'Cannot sell in the month of purchase')
+  const reason = sellDisabledReason(d, a.uid, c)
+  if (reason === 'not_found') return err('INVALID_ACTION', `Unknown asset ${a.uid}`)
+  if (reason === 'same_month') return err('NOT_ALLOWED', 'Cannot sell in the month of purchase')
+  if (reason === 'insufficient_cash') return err('INSUFFICIENT_CASH', 'Not enough cash to cover the loan shortfall')
+  const asset = d.board.find((x) => x.uid === a.uid)!
   const proceeds = saleProceeds(d, asset, c)
-  if (d.cash + proceeds < 0) return err('INSUFFICIENT_CASH', 'Not enough cash to cover the loan shortfall')
   d.cash += proceeds
   removeAsset(d, asset.uid)
   discard(d, c, asset.cardId)
@@ -313,7 +315,7 @@ function moveAsset(d: GameState, a: A<'MOVE_ASSET'>): EngineError | null {
 function takeLoan(d: GameState, a: A<'TAKE_LOAN'>, c: GameConfig): EngineError | null {
   const step = c.personalLoan.step
   if (!isMoney(a.amount) || a.amount <= 0 || a.amount % step !== 0) return err('INVALID_ACTION', `Loan must be a positive multiple of ${step}`)
-  if (a.amount > availableCredit(d, c)) return err('CREDIT_LIMIT', 'Exceeds credit limit')
+  if (!isValidBorrowAmount(d, a.amount, c)) return err('CREDIT_LIMIT', 'Exceeds credit limit')
   addLoan(d, 'personal', a.amount, c.personalLoan.rateBp)
   return null
 }
@@ -322,10 +324,14 @@ function repayLoan(d: GameState, a: A<'REPAY_LOAN'>, c: GameConfig): EngineError
   const loan = d.loans.find((l) => l.id === a.loanId)
   if (!loan) return err('INVALID_ACTION', `Unknown loan ${a.loanId}`)
   if (loan.kind === 'asset') return err('NOT_ALLOWED', 'Asset loans are repaid by selling the asset')
-  const step = loan.kind === 'personal' ? c.personalLoan.step : c.emergencyLoan.step
-  if (!isMoney(a.amount) || a.amount <= 0 || a.amount > loan.principal || (a.amount % step !== 0 && a.amount !== loan.principal))
+  const step = repayStep(loan, c)
+  if (isValidRepayAmount(loan, d.cash, a.amount, c)) {
+    /* ok */
+  } else if (isValidRepayAmount(loan, loan.principal + d.cash, a.amount, c) && a.amount > d.cash) {
+    return err('INSUFFICIENT_CASH', 'Not enough cash')
+  } else {
     return err('INVALID_ACTION', `Repay a multiple of ${step} or the full principal`)
-  if (a.amount > d.cash) return err('INSUFFICIENT_CASH', 'Not enough cash')
+  }
   d.cash -= a.amount
   loan.principal -= a.amount
   if (loan.principal === 0) d.loans = d.loans.filter((l) => l.id !== loan.id)
@@ -334,7 +340,7 @@ function repayLoan(d: GameState, a: A<'REPAY_LOAN'>, c: GameConfig): EngineError
 
 function reroll(d: GameState, c: GameConfig): EngineError | null {
   const cost = rerollCost(d, c)
-  if (d.cash < cost) return err('INSUFFICIENT_CASH', `Reroll costs ${cost}`)
+  if (!canAffordReroll(d, c)) return err('INSUFFICIENT_CASH', `Reroll costs ${cost}`)
   d.cash -= cost
   for (const id of d.market.offers) if (id !== null) discard(d, c, id)
   d.market.offers = drawOffers(d, c)

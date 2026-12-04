@@ -31,9 +31,11 @@ createGameStore(seed, options?): { getState(); dispatch(action); subscribe(liste
 | `SELL_ASSET` | `uid` (not in the month of purchase) | action |
 | `MOVE_ASSET` | `uid`, `toIndex` | action |
 | `TAKE_LOAN` | `amount` (multiple of 1,000, ≤ credit) | action |
-| `REPAY_LOAN` | `loanId`, `amount` (multiple of 1,000 or full) | action |
+| `REPAY_LOAN` | `loanId`, `amount` (multiple of 1,000 or the full principal, and ≤ cash) | action |
 | `REROLL_MARKET` | — | action |
 | `END_TURN` | — | action |
+
+`availableActions().repayable[].maxRepay` is the largest amount `dispatch` will accept (CQ-002): full principal when cash covers it, otherwise the greatest 1,000-multiple that fits. It is computed by the same `maxRepayAmount` / `isValidRepayAmount` used to validate `REPAY_LOAN`. `loan.maxBorrow` likewise uses `isValidBorrowAmount`.
 
 Idempotency: an action for another turn → `WRONG_TURN`; wrong step → `WRONG_PHASE`; a bought offer slot is `null`; a repeated `requestId` in the same turn → `DUPLICATE_REQUEST`. A repeated `END_TURN` can never settle twice.
 

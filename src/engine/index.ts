@@ -6,6 +6,7 @@ export {
   passiveBreakdown, passiveIncome, baselinePassiveIncome, expenses, interest, totalExpense,
   totalDebt, creditLimit, availableCredit, maxBorrow, canBorrow, buyPricing, salePrice,
   saleProceeds, netWorth, escapeProgress, isWinConditionMet, previewSettlement, previewBuy,
+  maxRepayAmount, isValidRepayAmount, isValidBorrowAmount, buyDisabledReason, sellDisabledReason, canAffordReroll,
   rerollCost, availableActions, winStreak, isGameOver, cardDef,
 } from './selectors.ts'
 export { DEFAULT_CONFIG, validateConfig } from './config/index.ts'
