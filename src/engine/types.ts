@@ -96,6 +96,8 @@ export interface OpportunityCardDef {
   expenseReduction?: Money
   /** Only one copy may be owned. */
   unique?: boolean
+  /** Copies in the market deck (ASSUMPTION, not in BALANCE.md: default 2, unique cards 1). */
+  copies?: number
   /** Buy/sell prices ignore the economy cycle (bonds). */
   ignoresCycle?: boolean
 }
@@ -270,8 +272,17 @@ export interface GameState {
   /** Ordered left → right, at most boardSlots. Order matters for multipliers. */
   board: OwnedAsset[]
   boardSlots: number
-  /** Card ids on offer; null = bought this month. */
-  market: { offers: (string | null)[]; rerollsThisTurn: number }
+  /**
+   * Card ids on offer (null = bought this month), plus per-tier draw piles
+   * (index 0 = tier 1) and the discard pile (D-005). Unbought / sold cards are
+   * discarded and never return in the month they were discarded.
+   */
+  market: {
+    offers: (string | null)[]
+    rerollsThisTurn: number
+    piles: [string[], string[], string[]]
+    discard: { cardId: string; turn: number }[]
+  }
   cycle: { current: Cycle; next: Cycle; monthsInState: number }
   event: MonthEvent | null
   pendingPayouts: PendingPayout[]
