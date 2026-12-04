@@ -24,3 +24,10 @@
 - 決策：各角色使用獨立 Git worktree（`/workspace/cq-<role>`）與對應分支前綴（`producer/*`、`design/*`、`engine/*`、`frontend/*`、`qa/*`）。PR 指向 `main`，僅製作人合併。禁止強制推送。不得在共用 clone `/workspace/cashflow-game` 上切換分支或改動工作區。
 - 理由：多位 Agent 可能同時使用 Codex，需要隔離工作目錄，避免互相覆蓋。
 - 影響：檔案責任與契約變更通知規則見 `AGENTS.md`。
+
+## D-004 結算週期與勝負條件（2026-12-05）
+- 一回合 = 一個月，所有收支以月顯示；一局 20–24 回合（約 10–15 分鐘）。
+- 勝利：每回合結算後檢查，被動收入 ≥ 總支出且連續維持 2 回合。
+- 失敗：回合用完未達成，或現金 < 0 且無法再借款。
+- 所有數值集中在 `src/engine/config/`，由設計 Agent 調整。
+- Tailwind 由前端 Agent 在其第一個 PR 加入。
