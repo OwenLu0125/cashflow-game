@@ -63,7 +63,7 @@ export function createGame(seed: number | string, options: NewGameOptions = {}):
     loans: [],
     board: [],
     boardSlots: c.boardSlots,
-    market: { offers: [], rerollsThisTurn: 0 },
+    market: { offers: [], rerollsThisTurn: 0, piles: [[], [], []], discard: [] },
     cycle: { current: 'stable', next: 'stable', monthsInState: 0 },
     event: null,
     pendingPayouts: [],
@@ -75,6 +75,7 @@ export function createGame(seed: number | string, options: NewGameOptions = {}):
     nextUid: 1,
     processedRequestIds: [],
   }
+  initDeck(d, c)
   startMonth(d, c)
   return d
 }
@@ -98,18 +99,64 @@ function forecast(d: GameState, c: GameConfig): Cycle {
   return r < t.returnToStablePct ? 'stable' : current
 }
 
+export const DEFAULT_COPIES = 2
+
+function shuffle(d: GameState, cards: string[]): string[] {
+  const a = [...cards]
+  for (let i = a.length - 1; i > 0; i--) {
+    let j: number
+    ;[j, d.rng.market] = nextInt(d.rng.market, i + 1)
+    ;[a[i], a[j]] = [a[j], a[i]]
+  }
+  return a
+}
+
+function initDeck(d: GameState, c: GameConfig): void {
+  for (const tier of [1, 2, 3] as const) {
+    const ids = c.cards
+      .filter((x) => x.tier === tier)
+      .flatMap((x) => Array.from({ length: x.copies ?? (x.unique ? 1 : DEFAULT_COPIES) }, () => x.id))
+    d.market.piles[tier - 1] = shuffle(d, ids)
+  }
+}
+
+/** Return a card to the discard pile (tier-0 event cards just leave the game). */
+function discard(d: GameState, c: GameConfig, cardId: string): void {
+  if (cardDef(cardId, c).tier > 0) d.market.discard.push({ cardId, turn: d.turn })
+}
+
+/** Pop one card of `tier`; reshuffle that tier's older discards only when its pile is empty. */
+function drawFromTier(d: GameState, c: GameConfig, tier: number): string | null {
+  const pile = d.market.piles[tier - 1]
+  if (pile.length === 0) {
+    const back = d.market.discard.filter((x) => x.turn < d.turn && cardDef(x.cardId, c).tier === tier)
+    if (back.length === 0) return null
+    d.market.discard = d.market.discard.filter((x) => !back.includes(x))
+    d.market.piles[tier - 1] = shuffle(d, back.map((x) => x.cardId))
+  }
+  return d.market.piles[tier - 1].pop() ?? null
+}
+
 function drawOffers(d: GameState, c: GameConfig): string[] {
   const tw = c.tierWeights.find((t) => d.turn >= t.fromTurn && d.turn <= t.toTurn)!
   const offers: string[] = []
   for (let i = 0; i < c.marketOffers; i++) {
     let tierIdx: number
-    let k: number
     ;[tierIdx, d.rng.market] = pickWeighted(d.rng.market, tw.weights)
-    const pool = c.cards.filter((x) => x.tier === tierIdx + 1)
-    ;[k, d.rng.market] = nextInt(d.rng.market, pool.length)
-    offers.push(pool[k].id)
+    // If the chosen tier is exhausted, fall back to the other tiers in order 1→3.
+    const order = [tierIdx + 1, 1, 2, 3].filter((t, k, arr) => arr.indexOf(t) === k)
+    let card: string | null = null
+    for (const t of order) if ((card = drawFromTier(d, c, t)) !== null) break
+    if (card !== null) offers.push(card)
   }
   return offers
+}
+
+/** Take a specific card out of its pile (used for the fixed first-month market). */
+function takeFromPile(d: GameState, c: GameConfig, cardId: string): void {
+  const pile = d.market.piles[cardDef(cardId, c).tier - 1]
+  const i = pile.lastIndexOf(cardId)
+  if (i >= 0) pile.splice(i, 1)
 }
 
 function conditionMet(d: GameState, c: GameConfig, cond: NonNullable<GameConfig['events'][number]['condition']>): boolean {
@@ -127,8 +174,12 @@ function startMonth(d: GameState, c: GameConfig): void {
     d.cycle.monthsInState = d.cycle.current === prev ? d.cycle.monthsInState + 1 : 1
   }
   d.cycle.next = forecast(d, c)
-  // 2. market
-  d.market = { offers: d.turn === 1 ? [...c.firstMonthMarket] : drawOffers(d, c), rerollsThisTurn: 0 }
+  // 2. market (last month's unbought offers were discarded at settlement)
+  d.market.rerollsThisTurn = 0
+  if (d.turn === 1) {
+    for (const id of c.firstMonthMarket) takeFromPile(d, c, id)
+    d.market.offers = [...c.firstMonthMarket]
+  } else d.market.offers = drawOffers(d, c)
   d.processedRequestIds = []
   // 3. event (ineligible events are excluded = "redraw")
   d.event = null
@@ -157,7 +208,7 @@ function applyEffect(d: GameState, c: GameConfig, fx: EventEffect): void {
     case 'cashPerTag': ev.cash += fx.amount * countTag(d, fx.tag, c); break
     case 'loseCardElseCash': {
       const owned = d.board.find((a) => a.cardId === fx.cardId)
-      if (owned) removeAsset(d, owned.uid)
+      if (owned) { removeAsset(d, owned.uid); discard(d, c, owned.cardId) }
       else ev.cash += fx.amount
       break
     }
@@ -246,6 +297,7 @@ function sellAsset(d: GameState, a: A<'SELL_ASSET'>, c: GameConfig): EngineError
   if (d.cash + proceeds < 0) return err('INSUFFICIENT_CASH', 'Not enough cash to cover the loan shortfall')
   d.cash += proceeds
   removeAsset(d, asset.uid)
+  discard(d, c, asset.cardId)
   return null
 }
 
@@ -284,6 +336,7 @@ function reroll(d: GameState, c: GameConfig): EngineError | null {
   const cost = rerollCost(d, c)
   if (d.cash < cost) return err('INSUFFICIENT_CASH', `Reroll costs ${cost}`)
   d.cash -= cost
+  for (const id of d.market.offers) if (id !== null) discard(d, c, id)
   d.market.offers = drawOffers(d, c)
   d.market.rerollsThisTurn += 1
   return null
@@ -338,6 +391,8 @@ function endTurn(d: GameState, c: GameConfig): EngineError | null {
     d.phase = 'ended'
     return null
   }
+  for (const id of d.market.offers) if (id !== null) discard(d, c, id)
+  d.market.offers = []
   d.turn += 1
   startMonth(d, c)
   return null

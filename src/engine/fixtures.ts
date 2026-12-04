@@ -3,33 +3,9 @@
  * produced by real engine actions (no hand-edited state), so they are always
  * consistent with the rules and config.
  */
-import { dispatch, newGame } from './engine.ts'
-import { availableActions } from './selectors.ts'
-import type { GameAction, GameState } from './types.ts'
-
-function must(s: GameState, a: GameAction): GameState {
-  const r = dispatch(s, a)
-  if (r.error) throw new Error(`fixture build failed: ${r.error.code} ${r.error.message}`)
-  return r.state
-}
-
-/** Simple greedy play used only to build fixtures: buy the best net gain, then end the month. */
-export function fixtureGreedyMonth(s: GameState, endTurn = true): GameState {
-  if (s.phase === 'event') {
-    const opt = availableActions(s).eventOptions.find((o) => o.enabled)!
-    s = must(s, { type: 'RESOLVE_EVENT', turn: s.turn, optionId: opt.id })
-  }
-  for (let i = 0; i < 3; i++) {
-    const best = availableActions(s).offers
-      .filter((o) => o.enabled)
-      .map((o) => ({ o, gain: o.passiveAfter - o.passiveBefore - (o.totalExpenseAfter - o.totalExpenseBefore) }))
-      .filter((x) => x.gain > 0)
-      .sort((a, b) => b.gain - a.gain)[0]
-    if (!best) break
-    s = must(s, { type: 'BUY_OFFER', turn: s.turn, offerIndex: best.o.offerIndex })
-  }
-  return endTurn ? must(s, { type: 'END_TURN', turn: s.turn }) : s
-}
+import { newGame } from './engine.ts'
+import { findOneTurnBeforeWin, fixtureGreedyMonth } from './fixtures-core.ts'
+import type { GameState } from './types.ts'
 
 const deepFreeze = <T>(o: T): T => {
   if (o && typeof o === 'object') {
@@ -50,17 +26,12 @@ function buildMid(): GameState {
  * the first state with winStreak = 1 where END_TURN wins. The seed was found
  * by a seeded search (see fixtures.test.ts); replay keeps import cheap.
  */
+export const WIN_FIXTURE_SEED = { seed: 'fixture-win-1175', professionId: 'rider' }
+
 function buildOneTurnBeforeWin(): GameState {
-  let s = newGame('fixture-win-91', { professionId: 'rider' })
-  while (s.status.kind === 'playing') {
-    const ready = fixtureGreedyMonth(s, false)
-    if (ready.winStreak === 1) {
-      const r = dispatch(ready, { type: 'END_TURN', turn: ready.turn })
-      if (!r.error && r.state.status.kind === 'won') return ready
-    }
-    s = must(ready, { type: 'END_TURN', turn: ready.turn })
-  }
-  throw new Error('oneTurnBeforeWinFixture: seed no longer reaches a win — re-run the seed search after config changes')
+  const found = findOneTurnBeforeWin(WIN_FIXTURE_SEED.seed, WIN_FIXTURE_SEED.professionId)
+  if (found) return found
+  throw new Error('oneTurnBeforeWinFixture: seed no longer reaches a win — run src/engine/scripts/find-win-fixture.ts and update WIN_FIXTURE_SEED')
 }
 
 /** Month 1, nurse, fixed first-month market, phase 'action'. */
