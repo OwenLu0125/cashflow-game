@@ -41,3 +41,40 @@ export function findOneTurnBeforeWin(seed: string, professionId: string): GameSt
   return null
 }
 
+
+/**
+ * Fixture-building policy for bankruptcy scenarios: resolve events with the
+ * first enabled option, borrow the maximum personal loan, then buy every
+ * enabled offer (most expensive first) so cash is spent down. Uses real
+ * engine actions only.
+ */
+export function leveragedMonth(s: GameState): GameState {
+  if (s.phase === 'event') {
+    const opt = availableActions(s).eventOptions.find((o) => o.enabled)!
+    s = must(s, { type: 'RESOLVE_EVENT', turn: s.turn, optionId: opt.id })
+  }
+  const av = availableActions(s)
+  if (av.loan.maxBorrow > 0) s = must(s, { type: 'TAKE_LOAN', turn: s.turn, amount: av.loan.maxBorrow })
+  for (let i = 0; i < 3; i++) {
+    const next = availableActions(s).offers.filter((o) => o.enabled).sort((a, b) => b.downPayment - a.downPayment)[0]
+    if (!next) break
+    s = must(s, { type: 'BUY_OFFER', turn: s.turn, offerIndex: next.offerIndex })
+  }
+  return s
+}
+
+/**
+ * Plays `leveragedMonth` until the first action-phase state from which END_TURN
+ * ends the game as lost/bankrupt (cash < 0 after settlement and the credit
+ * limit cannot cover it). Returns that state (before END_TURN), or null.
+ */
+export function findOneTurnBeforeBankrupt(seed: string, professionId: string): GameState | null {
+  let s = newGame(seed, { professionId })
+  while (s.status.kind === 'playing') {
+    const ready = leveragedMonth(s)
+    const r = dispatch(ready, { type: 'END_TURN', turn: ready.turn })
+    if (!r.error && r.state.status.kind === 'lost' && r.state.status.reason === 'bankrupt') return ready
+    s = must(ready, { type: 'END_TURN', turn: ready.turn })
+  }
+  return null
+}

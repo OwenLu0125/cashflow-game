@@ -5,7 +5,7 @@ export const PROFESSIONS: ProfessionDef[] = [
   {
     id: 'nurse',
     name: '護理師',
-    salary: 4000,
+    salary: 3000,
     expenses: [
       { id: 'rent', label: '房租', amount: 1000 },
       { id: 'living', label: '生活', amount: 1400 },
@@ -17,7 +17,7 @@ export const PROFESSIONS: ProfessionDef[] = [
   {
     id: 'rider',
     name: '外送騎士',
-    salary: 2600,
+    salary: 2350, // PR #10 @8b2f15c: rider 2,350
     expenses: [
       { id: 'rent', label: '房租', amount: 700 },
       { id: 'living', label: '生活', amount: 1100 },
@@ -28,10 +28,10 @@ export const PROFESSIONS: ProfessionDef[] = [
   {
     id: 'engineer',
     name: '工程師',
-    salary: 5600,
+    salary: 3900,
     expenses: [
       { id: 'rent', label: '房租', amount: 1500 },
-      { id: 'living', label: '生活', amount: 1300 },
+      { id: 'living', label: '生活', amount: 1400 },
       { id: 'student_loan', label: '學貸', amount: 600 },
     ],
     startingCash: 3000,

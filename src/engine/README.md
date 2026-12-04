@@ -44,7 +44,7 @@ Idempotency: an action for another turn → `WRONG_TURN`; wrong step → `WRONG_
 The UI must show numbers from these (GAME_DESIGN §6), not compute its own.
 
 ## Fixtures
-`newGameFixture` (nurse, month 1), `midGameFixture` (nurse, month 11), `oneTurnBeforeWinFixture` (winStreak 1; `END_TURN` wins). Deep-frozen; `structuredClone` before mutating.
+`newGameFixture` (nurse, month 1), `midGameFixture` (nurse, month 11), `oneTurnBeforeWinFixture` (winStreak 1; `END_TURN` wins), `nearBankruptFixture` (rider, month 12; `END_TURN` ends `lost/bankrupt`). Deep-frozen; `structuredClone` before mutating.
 
 ## Tests
 `npm test` (Vitest, `src/engine/__tests__`).

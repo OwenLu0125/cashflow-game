@@ -12,4 +12,4 @@ export {
 export { DEFAULT_CONFIG, validateConfig } from './config/index.ts'
 export { loanInterest, formatMoney } from './money.ts'
 export { seedToRngState, nextUint32, nextInt } from './rng.ts'
-export { newGameFixture, midGameFixture, oneTurnBeforeWinFixture } from './fixtures.ts'
+export { newGameFixture, midGameFixture, oneTurnBeforeWinFixture, nearBankruptFixture } from './fixtures.ts'
