@@ -1,24 +1,28 @@
+@import "tailwindcss";
+@import "@fontsource/bungee";
+
+@theme {
+  --color-night: #15132A;
+  --color-panel: #221F3D;
+  --color-paper: #F4EAD5;
+  --color-ink: #2A2438;
+  --color-income: #22C3A6;
+  --color-expense: #FF4F7B;
+  --color-gold: #FFC24B;
+  --color-lavender: #8E86B5;
+  --font-display: "Bungee", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  --font-sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+}
+
 :root {
-  --text: #c5c9d3;
-  --text-h: #f3f4f6;
-  --bg: #12141a;
-  font-family: system-ui, 'Segoe UI', Roboto, 'Noto Sans TC', sans-serif;
-  line-height: 1.5;
-  font-weight: 400;
-  color: var(--text);
-  background: var(--bg);
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  font-family: var(--font-sans);
+  color: #F4EAD5;
+  background: #15132A;
+  font-variant-numeric: tabular-nums;
+  color-scheme: dark;
 }
 
-* {
-  box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-  min-width: 320px;
-  min-height: 100svh;
-}
+body { margin: 0; min-height: 100svh; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+:focus-visible { outline: 2px solid #FFC24B; outline-offset: 3px; }
