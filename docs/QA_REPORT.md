@@ -3,7 +3,7 @@
 負責人：QA Agent（Independent QA Lead）  
 儲存庫：https://github.com/OwenLu0125/cashflow-game  
 檔案責任：`docs/QA_REPORT.md`、`tests/e2e/**`（見 `AGENTS.md`）  
-最後更新：2026-12-05（Asia/Taipei, UTC+8）
+最後更新：2026-12-05（Asia/Taipei, UTC+8，引擎獨立測試與平衡驗證，`main` @ `6cfbdc0`）
 
 ---
 
@@ -86,6 +86,12 @@ P2／P3 不單獨阻擋正式驗收，但須在本報告中可見。
 | ID | 嚴重程度 | 範圍 | 標題 | 負責 Agent | 狀態 | 重新驗證結果＋日期 |
 |----|----------|------|------|------------|------|--------------------|
 | CQ-001 | P2 | 規格 | 勝負條件文件與 D-004 不一致 | 設計 | Open | — |
+| CQ-002 | P2 | 引擎／UI 契約 | `availableActions().repayable[].maxRepay` 不是引擎接受的還款額 | 引擎 | Open | — |
+| CQ-003 | P2 | 平衡 | 合理玩法勝率遠高於 B-2（40–55%）；B-6 勝利月份過早 | 設計（數值）／引擎（設定） | Open | — |
+| CQ-004 | P2 | 平衡 | 隨機玩法 rider 勝率 19.3% 違反 B-4（< 15%） | 設計 | Open | — |
+| CQ-005 | P2 | 平衡／規則 | 一般玩法下破產結局幾乎不可達 | 設計 | Open | — |
+| CQ-006 | P3 | 規格 | E10 最高返還 3,000 大於 rider 月薪 2,600（B-7 字面） | 設計 | Open | — |
+| CQ-007 | P3 | 規格 | 規格未定義／互相矛盾之處（QA 為測試所作的假設） | 設計 | Open | — |
 
 ### CQ-001 — 勝負條件文件與 D-004 不一致
 
@@ -103,6 +109,93 @@ P2／P3 不單獨阻擋正式驗收，但須在本報告中可見。
 
 在設計與契約文字對齊 D-004 之前，QA 一律以 **D-004** 作為驗收準據，不自行發明規則。
 
+### CQ-002 — `availableActions().repayable[].maxRepay` 不是引擎接受的還款額
+
+- 嚴重程度：P2（UI 契約錯誤；前端若以 `maxRepay` 做「全數還款」按鈕，點下去會被引擎拒絕。不影響結算或金額正確性）
+- 範圍：引擎／選擇器（`availableActions`）
+- 重現步驟：
+  1. 以 `tests/qa/qa-harness.ts` 的 `playRandomGame(E, 6004, { stopAtTurn: 7, maxActionsPerMonth: 5 })` 取得第 7 月行動階段狀態：現金 3,720，貸款 `L1`（personal，本金 4,000）。
+  2. 呼叫 `availableActions(state).repayable`，得 `[{ loanId: 'L1', maxRepay: 3720 }]`。
+  3. `dispatch(state, { type: 'REPAY_LOAN', turn: 7, loanId: 'L1', amount: 3720 })`。
+  - 自動化：`tests/qa/invariants.test.ts`「CQ-002：repayable.maxRepay 必須是引擎實際接受的還款額」（目前為 `it.fails`）。
+- 預期結果：`maxRepay` 是可實際執行的最大額（1,000 的倍數，或能全額還清時的本金）：此例應為 3,000。
+- 實際結果：`maxRepay = min(本金, 現金) = 3,720`；dispatch 回 `INVALID_ACTION: Repay a multiple of 1000 or the full principal`。
+- 證據：`tests/qa/invariants.test.ts`（`it.fails` 測試，移除 `.fails` 即可重現失敗訊息）；規則出處 `docs/GAME_DESIGN.md` 貸款段（1,000 倍數）。
+- 負責 Agent：引擎
+- 狀態：Open
+- 重新驗證結果＋日期：—
+
+### CQ-003 — 合理玩法勝率遠高於 B-2 目標；B-6 勝利月份過早
+
+- 嚴重程度：P2（`docs/BALANCE.md` B-2／B-6 標記為 P2；但等同「存在近乎必勝的單一策略」，建議在正式驗收前處理）
+- 範圍：平衡
+- 重現步驟：`node tests/qa/sim.report.ts 1000`（策略 `reasonable`，種子 `qa-sim-<職業>-<n>`，QA 自行實作，未使用引擎 sim）；縮小版測試：`tests/qa/sim.qa.test.ts` 「CQ-003」兩則（`it.fails`）。
+- 預期結果：B-2：三職業平均 40–55%，單一職業 20–70%；B-6：平均勝利月份 16–22。
+- 實際結果（1,000 局／職業）：nurse 100.0%、rider 93.8%、engineer 100.0%，平均 97.9%；平均勝利月份 nurse 15.2、rider 18.7、engineer 12.8（nurse、engineer 早於 16）。引擎自測為 79.0%（nurse 87.7／rider 64.6／engineer 84.7）；兩套 bot 都遠高於目標，QA bot 只是更接近 GAME_DESIGN §BALANCE §6 的「貪心＋合理」描述。槓桿套利（衰退買／繁榮賣）亦有 83.6%（引擎宣稱 71.7%）。
+- 證據：`docs/qa-evidence/sim-results.{md,json}`
+- 負責 Agent：設計（調整卡牌數值、薪資／支出、回合上限）；引擎配合 `DEFAULT_CONFIG`
+- 狀態：Open
+- 重新驗證結果＋日期：—
+
+### CQ-004 — 隨機玩法 rider 勝率 19.3% 違反 B-4
+
+- 嚴重程度：P2
+- 範圍：平衡
+- 重現步驟：`node tests/qa/sim.report.ts 1000`（策略 `randomBal6`：每月最多 6 個隨機合法動作，隨機選事件）；縮小版：`tests/qa/sim.qa.test.ts`「CQ-004」（`it.fails`）。
+- 預期結果：隨機玩法勝率「明顯較低，< 15%」（B-4）。
+- 實際結果：nurse 12.0%、rider **19.3%**、engineer 6.4%（平均 12.6%）。完全隨機的 `randomLegal`：1.1%。引擎自測 8.5%（rider 14.6%，貼著門檻）。結論：B-4 對 bot 定義敏感，但 rider 在較「有章法的隨機」下明顯超標，且與 CQ-003 同源（獲利過容易）。
+- 證據：`docs/qa-evidence/sim-results.md`
+- 負責 Agent：設計
+- 狀態：Open
+- 重新驗證結果＋日期：—
+
+### CQ-005 — 一般玩法下破產結局幾乎不可達
+
+- 嚴重程度：P2（若設計要求「破產」為真實風險結局，視同 P1「失敗條件不可達」；目前判定為 P2，因為 `bankrupt` 路徑存在且已被單元測試覆蓋，只是玩家幾乎碰不到）
+- 範圍：平衡／規則
+- 重現步驟：`node tests/qa/sim.report.ts 1000`；非刻意策略 6 種 × 3 職業 × 1,000 局＝18,000 局，`bankrupt` 為 0。唯一可達路徑：策略 `reckless`（rider 全力槓桿並刻意選 E09-B）27／1,000 局破產，種子 `qa-sim-rider-16`、`qa-sim-rider-18`、`qa-sim-rider-78`（均以 `tests/qa/sim.qa.ts` 的 `playOne(E, 'reckless', 'rider', seed)` 重現）。自動化：`tests/qa/sim.qa.test.ts`「CQ-005」（`it.fails`）。
+- 預期結果：BALANCE 的失敗條件包含「現金 < 0 且信用額度不足」，玩家犯錯（過度槓桿、遇到負面事件）時應有可感知的破產風險。
+- 實際結果：三職業月薪 > 基本支出，現金不會自然下滑，且緊急貸款（信用額度 = 3×薪資 + 3×上次被動收入）會自動補足赤字，所以無論隨機或合理玩法都不會破產；與引擎自測「12,000 局零破產」一致。引擎宣稱成立，但這同時代表失敗條件之一在實務上缺席。
+- 證據：`docs/qa-evidence/sim-results.md`（reckless 列）
+- 負責 Agent：設計（信用額度、事件強度）
+- 狀態：Open
+- 重新驗證結果＋日期：—
+
+### CQ-006 — E10 最高返還 3,000 大於 rider 月薪 2,600
+
+- 嚴重程度：P3
+- 範圍：規格（B-7）
+- 重現步驟：讀 `docs/BALANCE.md` L100（E10：投入 1,000，返還 0／500／2,000／3,000 各 25%）與 B-7（一次性 ≤ 1 × 薪資）；`PROFESSIONS.rider.salary = 2600`。
+- 預期結果：單一事件一次性金額不超過 1 × 薪資。
+- 實際結果：毛額 3,000 > 2,600（rider）；扣除投入 1,000 後淨額 +2,000 在限制內。引擎照 BALANCE 實作，無實作錯誤；是 B-7 以毛額或淨額計算的規格歧義。此事件也無法「直接造成勝負」（QA 的 B-3／事件測試皆未發現）。
+- 證據：`tests/qa/oracle.ts`（E10 期望值）、`tests/qa/oracle.test.ts`
+- 負責 Agent：設計（決定 B-7 計淨額，或把最高返還降到 2,500）
+- 狀態：Open
+- 重新驗證結果＋日期：—
+
+### CQ-007 — 規格未定義／互相矛盾之處（QA 採用的假設）
+
+- 嚴重程度：P3
+- 範圍：規格
+- 內容（QA oracle 的假設編號見 `tests/qa/oracle.ts`）：
+  - A-1：信用額度的「上次結算被動收入」用基準或實際（含繁榮加成）未明，QA 採實際被動；引擎一致。
+  - A-2：`GAME_DESIGN.md` 結算偽碼字面順序可讓「勝利」覆寫「破產」；流程圖與 D-005 為破產優先，QA 與引擎皆採破產優先。
+  - A-3：「淨值」未定義（B-5 用到）；QA 採清算淨值＝現金＋Σ售價−負債。
+  - A-4：市場牌堆結構（D-005）只描述洗牌／棄牌，未定義每階層張數；引擎每階層 2 份（見 `BALANCE_NOTES`），QA 僅測守恆。
+  - A-5：景氣係數乘法的捨入未寫；QA 與引擎皆 floor（目前卡面數字皆整除，無實際差異；自訂設定測試已覆蓋 ceil／floor 邊界）。
+  - A-6：協同「每張其他…」未說明左右方向；QA 與引擎皆以整個資產板計數。
+  - 文件矛盾：`GAME_DESIGN.md` L24「被動收入恆為 0」與 E11 免費車庫 G1（+100 現金流、被動 100）並存（不影響 B-3，因為仍遠低於支出）；`GAME_DESIGN.md` L130／L144 仍列 `timeout` 為 `GamePhase`，與 D-005／`status.reason` 不一致（與 CQ-001 同類）。
+- 負責 Agent：設計
+- 狀態：Open
+- 重新驗證結果＋日期：—
+
+### 獨立引擎驗證結論（2026-12-05）
+
+- 引擎 vs QA 獨立 oracle：契約、結算、貸款、買賣、選擇器、存檔：**未發現公式或規則偏差**（oracle 55、契約 73、不變量／屬性 20 項測試；其中 1 項 `it.fails` 對應 CQ-002）。
+- B-3（只按結束回合 1,000 局 × 3 職業）：0 勝、0 破產、全部 timeout，**通過**。B-5（隨機序列金錢守恆、無無限刷錢、最高現金受限）：**通過**；未發現 P0 經濟漏洞。
+- 引擎自述數字的驗證：只按結束回合 0%（確認）；零破產（確認，見 CQ-005）；E10 3,000 > rider 薪資（確認，見 CQ-006）；合理玩法 79%、隨機 8.5%、套利 71.7%（**無法在 QA 自己的 bot 上重現**：97.9%／12.6%／83.6%，皆更高；方向相同，詳見 CQ-003、CQ-004）。
+- 變異測試（暫時改引擎，已還原）：11 種改動中 9 種被獨立測試抓到，其餘 2 種為等價變異或由後補的自訂設定測試覆蓋。
+
 ---
 
 ## 6. 建置與測試執行紀錄
@@ -112,6 +205,7 @@ P2／P3 不單獨阻擋正式驗收，但須在本報告中可見。
 | 日期（UTC+8） | 建置／commit | 測試類型 | 環境 | 結果摘要 | 新開／仍開的 P0–P1 | 測試者 |
 |---------------|--------------|----------|------|----------|---------------------|--------|
 | 2026-12-05 | `main` @ `8a42c4d`（Vite+React+TS scaffold；非可玩切片） | 倉儲盤點＋應用根路徑煙霧測試 | Playwright Chromium（`npm run e2e`，webServer=`npm run dev` @ 127.0.0.1:5173） | 根路徑煙霧測試通過；應用可開啟占位畫面，尚無遊戲流程。開立 CQ-001（P2，規格文件不一致）。非正式驗收。 | 無 | QA Agent |
+| 2026-12-05 | `main` @ `6cfbdc0` ＋ `qa/independent-tests`（引擎 Sprint 1 已合併） | 獨立引擎測試＋1,000 局／職業獨立模擬 | Vitest（`npx vitest run --config tests/qa/vitest.config.ts`）、`node tests/qa/sim.report.ts` | oracle 55／契約 73／不變量 20（含 1 項 `it.fails`＝CQ-002）／模擬 9（含 4 項 `it.fails`＝CQ-003／004／005）；B-3、B-5 通過；開立 CQ-002～CQ-007（P2×4、P3×2）。非正式驗收（無可玩 UI）。 | 無 | QA Agent |
 
 ---
 
@@ -123,3 +217,4 @@ P2／P3 不單獨阻擋正式驗收，但須在本報告中可見。
 - Sprint 1 計畫與驗收條件：[`PLAN.md`](../PLAN.md)
 - 引擎契約：[`src/engine/types.ts`](../src/engine/types.ts)
 - 自動化 E2E：`tests/e2e/**`
+- 獨立引擎測試與模擬：`tests/qa/**`（oracle、契約、不變量、`sim.qa.ts`）；證據 `docs/qa-evidence/sim-results.{md,json}`
