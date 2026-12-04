@@ -12,7 +12,7 @@ import { EventPanel } from '../components/EventPanel'
 import { EventTape } from '../components/EventTape'
 import { GameButton } from '../components/GameButton'
 import { HintBubble } from '../components/HintBubble'
-import { Hud } from '../components/Hud'
+import { EconomyCard, Hud } from '../components/Hud'
 import { LoanSheet } from '../components/LoanSheet'
 import { Market } from '../components/Market'
 import { OfferPreview } from '../components/MarketCard'
@@ -37,6 +37,7 @@ export function PlayingTable({ view, actions, preview, onboarding, speed, cycleS
   const [replacing, setReplacing] = useState<number | null>(null)
   const [sheet, setSheet] = useState<'loans' | 'offer' | null>(null)
   const [hint, setHint] = useState(0)
+  const [activeAsset, setActiveAsset] = useState<string | null>(null)
   const [showTaps, setShowTaps] = useState(0)
   const [purchase, setPurchase] = useState<{ offer: BuyPreview; from?: DOMRect; previous: string[] } | null>(null)
   const pending = view.event?.def.kind === 'choice' && view.event.choice === null
@@ -81,7 +82,7 @@ export function PlayingTable({ view, actions, preview, onboarding, speed, cycleS
     setSelected(null)
     setReplacing(null)
     setPurchase(null)
-    setTab('market')
+    if (tab === 'event') setTab('market')
     act(actions.settle)
   }
   function choose(option: 'A' | 'B') {
@@ -96,7 +97,6 @@ export function PlayingTable({ view, actions, preview, onboarding, speed, cycleS
       else setSelected(null)
       return true
     }
-    if (view.lastSettlement && !sheet) setShowTaps((taps) => Math.min(2, taps + 1))
     if ((key === 'enter' || key === ' ') && target.closest('button')) return
     if (sheet === 'loans') return
     if (sheet === 'offer') {
@@ -123,12 +123,14 @@ export function PlayingTable({ view, actions, preview, onboarding, speed, cycleS
       return true
     }
   })
-  const market = <Market view={view} mobile={mobile} selected={selected} onSelect={selectOffer} onBuy={buy} reroll={reroll} instant={!speed}/>
-  const event = <EventPanel event={view.event} pending={pending} choose={choose}/>
+  const hintBubble = onboarding && view.turn === 1 && <HintBubble step={hint} dismiss={dismissHint}/>
+  const marketHint = !mobile && hint === 1
+  const market = <Market view={view} mobile={mobile} selected={selected} onSelect={selectOffer} onBuy={buy} reroll={reroll} instant={!speed} hint={marketHint ? hintBubble : undefined}/>
+  const event = <EventPanel event={view.event} turn={view.turn} pending={pending} choose={choose}/>
   const board = <AssetBoard view={view} replacing={replacing} cancel={() => setReplacing(null)} preview={preview} buy={buy}
-    sell={(id) => act(() => actions.sell(id))} move={(id, to) => act(() => actions.move(id, to))} purchased={purchased?.id ?? null} instant={instant}/>
+    sell={(id) => act(() => actions.sell(id))} move={(id, to) => act(() => actions.move(id, to))} purchased={purchased?.id ?? null} instant={instant} activeAsset={activeAsset}/>
   const settlement = view.lastSettlement && <SettlementShow key={view.lastSettlement.turn}
-    settlement={view.lastSettlement} speed={speed} taps={showTaps} advance={() => setShowTaps((taps) => taps + 1)}/>
+    settlement={view.lastSettlement} speed={speed} taps={showTaps} onActiveAsset={setActiveAsset} advance={() => setShowTaps((taps) => taps + 1)}/>
   const drawerOffer = selected === null ? null : view.offers[selected]
   return <main className={`playing-table ${mobile ? 'mobile' : 'desktop'}`} onClickCapture={(event) => {
     if (view.lastSettlement && !sheet && event.target instanceof Element &&
@@ -139,10 +141,10 @@ export function PlayingTable({ view, actions, preview, onboarding, speed, cycleS
     <Hud view={view} speed={speed} cycleSpeed={cycleSpeed}/>
     <BreakFreeBar view={view} instant={instant}/>
     {mobile ? <MobileTable market={market} board={board} event={event} settlement={settlement} tab={tab} onTab={setTab} pending={pending}/>
-      : <DesktopTable market={market} board={board} event={event} settlement={settlement}/>}
+      : <DesktopTable market={market} board={board} event={event} economy={<EconomyCard economy={view.economy}/>} settlement={settlement}/>}
     <EventTape log={view.log}/>
+    {!marketHint && hintBubble}
     <BottomBar view={view} loans={openLoans} settle={settle} instant={instant}/>
-    {onboarding && view.turn === 1 && <HintBubble step={hint} dismiss={dismissHint}/>}
     {sheet === 'loans' && <LoanSheet view={view} close={() => setSheet(null)} borrow={actions.borrow} repay={actions.repay}/>}
     {mobile && sheet === 'offer' && drawerOffer && <Drawer id="drawer-offer" title={drawerOffer.card.name} close={() => { setSheet(null); setSelected(null) }}>
       <OfferPreview offer={drawerOffer}/>

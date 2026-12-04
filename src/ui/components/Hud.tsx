@@ -24,6 +24,17 @@ function MoneyPopups({ cash }: { cash: number }) {
       onAnimationEnd={() => setPopups((items) => items.filter((item) => item.id !== id))}>{signed(change)}</span>)}</span>
 }
 
+export function EconomyCard({ economy }: { economy: GameView['economy'] }) {
+  return <section className="economy-card panel">
+    <h2>景氣</h2>
+    <div className="economy">
+      <div><small>本月</small><strong className={economy.current}>{economyNames[economy.current]}</strong></div>
+      <span aria-hidden="true">→</span>
+      <div><small>下月</small><strong className={economy.next}>{economyNames[economy.next]}</strong></div>
+    </div>
+  </section>
+}
+
 export function Hud({ view, speed, cycleSpeed }: { view: GameView; speed: number; cycleSpeed: () => void }) {
   const { turn, maxTurns, economy, profession, cash } = view
   return <header className="hud">
@@ -37,6 +48,6 @@ export function Hud({ view, speed, cycleSpeed }: { view: GameView; speed: number
       {!!speed && <MoneyPopups cash={cash}/>}
     </div>
     <span className="profession-chip">{profession.name}</span>
-    <GameButton id="btn-anim-speed" className="speed-chip" onClick={cycleSpeed}>演出速度 {speed ? `${speed}×` : '即時'}</GameButton>
+    <GameButton id="btn-anim-speed" className="speed-chip" onClick={cycleSpeed} label={`演出速度 ${speed ? `${speed}×` : '即時'}`}><span>演出速度 </span>{speed ? `${speed}×` : '即時'}</GameButton>
   </header>
 }

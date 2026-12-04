@@ -18,7 +18,7 @@ export function EndScreen({ view, again, title, instant }: { view: GameView; aga
   const result = won ? 'won' : status.reason
   const heading = won ? '你已脫離老鼠賽跑' : result === 'bankrupt' ? '破產' : '時間到'
   const numbers = lastSettlement ?? view.settlement
-  const animated = playing && !reduced && !instant
+  const animated = won && playing && !reduced && !instant
   return <main className={`end-screen outcome-${result}`} data-testid="end-screen" data-status={result}
     onClick={() => setPlaying(false)}>
     {won && animated && <div className="confetti" aria-hidden="true">{Array.from({ length: 20 }, (_, index) => <i key={index}

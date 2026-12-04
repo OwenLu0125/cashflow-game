@@ -192,7 +192,7 @@ export function offerView(s: E.GameState, index: number, replaceUid?: string): B
     totalExpenseAfter: after ? E.previewSettlement(after).totalExpense : pv.totalExpenseAfter,
     progressBefore: pv.progressBefore * 10,
     progressAfter: progressAfter * 10,
-    effectiveCashflow: pv.passiveAfter - pv.passiveBefore,
+    effectiveCashflow: (after ? E.passiveIncome(after) : pv.passiveAfter) - E.passiveIncome(s),
   }
 }
 

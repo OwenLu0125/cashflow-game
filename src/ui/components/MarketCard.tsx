@@ -25,12 +25,17 @@ export function OfferPreview({ offer, replaceNet }: { offer: BuyPreview; replace
     <strong>買入預覽</strong>
     <dl>
       <div><dt>實際被動收入</dt><dd>{signed(offer.passiveBefore)} → {signed(offer.passiveAfter)}</dd></div>
+      {(offer.baselinePassiveBefore !== offer.passiveBefore || offer.baselinePassiveAfter !== offer.passiveAfter) &&
+        <div><dt>基準被動</dt><dd>{signed(offer.baselinePassiveBefore)} → {signed(offer.baselinePassiveAfter)}</dd></div>}
+      <div className={offer.card.tag === 'frugal' && offer.totalExpenseAfter < offer.totalExpenseBefore ? 'preview-saving' : undefined}>
+        <dt>總支出</dt><dd>{amount(offer.totalExpenseBefore)} → {amount(offer.totalExpenseAfter)}</dd>
+      </div>
       <div><dt>破圈進度</dt><dd>{percent(offer.progressBefore)} → {percent(offer.progressAfter)}</dd></div>
       <div><dt>頭期</dt><dd>{money(offer.downPayment)}</dd></div>
       <div><dt>新增貸款</dt><dd>{money(offer.newLoan)}</dd></div>
       <div><dt>新增利息／月</dt><dd>{signed(offer.newInterest)}</dd></div>
       {replaceNet !== undefined && <div><dt>賣出入帳</dt><dd>{signed(replaceNet)}</dd></div>}
     </dl>
-    <small>本卡有效現金流 {amount(offer.effectiveCashflow)}／月</small>
+    <small>買入後被動收入變化 {signed(offer.effectiveCashflow)}／月</small>
   </div>
 }
