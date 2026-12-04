@@ -31,3 +31,9 @@
 - 失敗：回合用完未達成，或現金 < 0 且無法再借款。
 - 所有數值集中在 `src/engine/config/`，由設計 Agent 調整。
 - Tailwind 由前端 Agent 在其第一個 PR 加入。
+
+## D-005 勝利判定與交易規則（2026-12-05）
+- 勝利判定使用基準被動收入（所有景氣係數視為 100%），仍需連續 2 回合 ≥ 總支出。
+- 結局：`phase` 只表示月內步驟；勝負看 `status`（`won` / `lost` + `reason: 'timeout' | 'bankrupt'`），不新增 timeout phase。
+- 資產貸款本金 = 景氣成交價 − 頭期。賣出或未買的卡進棄牌堆，同月不回市場，牌堆抽完才重洗。
+- 引擎模擬結果放 `src/engine/BALANCE_NOTES.md`（引擎負責）；BALANCE.md 歸設計。
