@@ -1,29 +1,34 @@
 /**
- * Deterministic sample states for UI development and tests.
- * newGameFixture and midGameFixture are produced purely by engine actions.
- * oneTurnBeforeWinFixture starts from newGame and injects 12 all-cash
- * 網拍副業 assets (no mortgages) plus winStreak = 1 — verified by tests to win
- * on the next settlement.
+ * Deterministic sample states for UI development and tests. All three are
+ * produced by real engine actions (no hand-edited state), so they are always
+ * consistent with the rules and config.
  */
-import { DEFAULT_CONFIG } from './config/index.ts'
 import { dispatch, newGame } from './engine.ts'
-import { opportunityChoices } from './selectors.ts'
+import { availableActions } from './selectors.ts'
 import type { GameAction, GameState } from './types.ts'
 
-function must(state: GameState, action: GameAction): GameState {
-  const r = dispatch(state, action, DEFAULT_CONFIG)
+function must(s: GameState, a: GameAction): GameState {
+  const r = dispatch(s, a)
   if (r.error) throw new Error(`fixture build failed: ${r.error.code} ${r.error.message}`)
   return r.state
 }
 
-/** Play one turn: draw, default event option, buy if possible else first option, settle. */
-function playGreedyTurn(s: GameState): GameState {
-  s = must(s, { type: 'DRAW_CARDS', turn: s.turn })
-  const ev = s.hand.event!.options[0].id
-  const ops = opportunityChoices(s)
-  const op = (ops.find((c) => c.id === 'buy' && c.enabled && c.passiveIncomeDelta > c.expenseDelta) ?? ops.find((c) => c.id === 'pass') ?? ops[0]).id
-  s = must(s, { type: 'CHOOSE', turn: s.turn, eventOptionId: ev, opportunityOptionId: op })
-  return must(s, { type: 'SETTLE', turn: s.turn })
+/** Simple greedy play used only to build fixtures: buy the best net gain, then end the month. */
+export function fixtureGreedyMonth(s: GameState, endTurn = true): GameState {
+  if (s.phase === 'event') {
+    const opt = availableActions(s).eventOptions.find((o) => o.enabled)!
+    s = must(s, { type: 'RESOLVE_EVENT', turn: s.turn, optionId: opt.id })
+  }
+  for (let i = 0; i < 3; i++) {
+    const best = availableActions(s).offers
+      .filter((o) => o.enabled)
+      .map((o) => ({ o, gain: o.passiveAfter - o.passiveBefore - (o.totalExpenseAfter - o.totalExpenseBefore) }))
+      .filter((x) => x.gain > 0)
+      .sort((a, b) => b.gain - a.gain)[0]
+    if (!best) break
+    s = must(s, { type: 'BUY_OFFER', turn: s.turn, offerIndex: best.o.offerIndex })
+  }
+  return endTurn ? must(s, { type: 'END_TURN', turn: s.turn }) : s
 }
 
 const deepFreeze = <T>(o: T): T => {
@@ -34,36 +39,33 @@ const deepFreeze = <T>(o: T): T => {
   return o
 }
 
-function buildNew(): GameState {
-  return newGame('fixture-new', { professionId: 'engineer' })
-}
-
 function buildMid(): GameState {
-  let s = newGame('fixture-mid', { professionId: 'engineer' })
-  for (let i = 0; i < 8; i++) s = playGreedyTurn(s)
+  let s = newGame('fixture-mid', { professionId: 'nurse' })
+  for (let i = 0; i < 10; i++) s = fixtureGreedyMonth(s)
   return s
 }
 
 /**
- * winStreak = 1, phase 'draw', and passive income exceeds total expenses by a
- * margin larger than any single PLACEHOLDER event can add, so the next
- * settlement (with default choices) wins.
+ * Replays seed 'fixture-win-91' (rider) with the fixture greedy policy until
+ * the first state with winStreak = 1 where END_TURN wins. The seed was found
+ * by a seeded search (see fixtures.test.ts); replay keeps import cheap.
  */
 function buildOneTurnBeforeWin(): GameState {
-  const s = structuredClone(newGame('fixture-near-win', { professionId: 'teacher' }))
-  const income = (id: string, name: string, monthly: number, n: number) => ({
-    id, templateId: name, kind: 'business' as const, name, purchasePrice: 3_000_00,
-    downPayment: 3_000_00, monthlyIncome: monthly, loanId: null, acquiredTurn: n,
-  })
-  s.assets = Array.from({ length: 12 }, (_, i) => income(`A${100 + i}`, '網拍副業', 220_00, i + 1))
-  s.nextId = 200
-  s.turn = 13
-  s.cash = 5_000_00
-  s.winStreak = 1
-  s.lastSettlement = null
-  return s
+  let s = newGame('fixture-win-91', { professionId: 'rider' })
+  while (s.status.kind === 'playing') {
+    const ready = fixtureGreedyMonth(s, false)
+    if (ready.winStreak === 1) {
+      const r = dispatch(ready, { type: 'END_TURN', turn: ready.turn })
+      if (!r.error && r.state.status.kind === 'won') return ready
+    }
+    s = must(ready, { type: 'END_TURN', turn: ready.turn })
+  }
+  throw new Error('oneTurnBeforeWinFixture: seed no longer reaches a win — re-run the seed search after config changes')
 }
 
-export const newGameFixture: GameState = deepFreeze(buildNew())
+/** Month 1, nurse, fixed first-month market, phase 'action'. */
+export const newGameFixture: GameState = deepFreeze(newGame('fixture-new', { professionId: 'nurse' }))
+/** Month 11 after 10 greedy months (nurse). */
 export const midGameFixture: GameState = deepFreeze(buildMid())
+/** winStreak = 1, phase 'action'; dispatching END_TURN now wins. */
 export const oneTurnBeforeWinFixture: GameState = deepFreeze(buildOneTurnBeforeWin())

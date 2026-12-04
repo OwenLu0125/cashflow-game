@@ -1,320 +1,375 @@
 /**
- * Pure, deterministic turn engine.
+ * Pure, deterministic month engine (GAME_DESIGN §0.1, §2).
  *
- *   newGame(seed, options?)          -> GameState
- *   dispatch(state, action, config?) -> { state, error? }   (never mutates input)
- *   step(state, action, config?)     -> GameState           (same ref on rejection)
+ *   newGame(seed, options?)          -> GameState  (month 1 already started)
+ *   dispatch(state, action, config?) -> { state, error? }  (never mutates input)
+ *   step(state, action, config?)     -> GameState  (same ref on rejection)
  *   createGameStore(seed, options?)  -> { getState, dispatch, subscribe }
  *
- * Idempotency: every action names its `turn`; the phase machine only accepts
- * each action type in its own phase, so a repeated DRAW/CHOOSE/SETTLE for the
- * same turn is rejected (WRONG_PHASE / WRONG_TURN) and can never double-apply.
- * Loan actions are allowed several times per turn and are de-duplicated by
- * their required `requestId`.
+ * Idempotency: every action names its `turn`. END_TURN is keyed by turn
+ * (lastSettledTurn) and advances the turn, so a repeated END_TURN is rejected
+ * with WRONG_TURN and never settles twice. A bought offer slot becomes null, so
+ * a repeated BUY_OFFER is rejected. An optional `requestId` de-duplicates any
+ * action within a turn (e.g. double-clicked loans / rerolls).
  */
 import { DEFAULT_CONFIG, validateConfig } from './config/index.ts'
-import { ceilDiv, isMoney } from './money.ts'
+import { ceilDiv, floorDiv, isMoney } from './money.ts'
 import { nextInt, pickWeighted, seedToRngState } from './rng.ts'
 import {
-  bankDebt,
-  bankLoan,
-  eventChoices,
-  loanPayments,
-  opportunityChoices,
-  passiveIncome,
+  availableCredit, buyPricing, cardDef, countTag, creditLimit, eventOptionEnabled,
+  expenses, interest, passiveBreakdown, rerollCost, saleProceeds, totalDebt,
 } from './selectors.ts'
 import type {
-  DispatchResult,
-  EngineError,
-  EngineErrorCode,
-  GameAction,
-  GameConfig,
-  GamePhase,
-  GameState,
-  Money,
+  Cycle, DispatchResult, EngineError, EngineErrorCode, EventEffect, GameAction,
+  GameConfig, GameState, LoanKind, Money, SettlementReport,
 } from './types.ts'
 
 export const SCHEMA_VERSION = 1
 
 export interface NewGameOptions {
   config?: GameConfig
-  /** Pick a profession; otherwise chosen by the seeded RNG. */
+  /** Defaults to the first profession in config. */
   professionId?: string
 }
 
 const validated = new WeakSet<GameConfig>()
-function ensureValid(config: GameConfig): void {
-  if (validated.has(config)) return
-  validateConfig(config)
-  validated.add(config)
+function ensureValid(c: GameConfig): void {
+  if (!validated.has(c)) { validateConfig(c); validated.add(c) }
 }
 
 export function newGame(seed: number | string, options: NewGameOptions = {}): GameState {
-  const config = options.config ?? DEFAULT_CONFIG
-  ensureValid(config)
-  let rng = seedToRngState(seed)
-  let profession = config.professions[0]
-  if (options.professionId !== undefined) {
-    const found = config.professions.find((p) => p.id === options.professionId)
-    if (!found) throw new Error(`Unknown professionId: ${options.professionId}`)
-    profession = found
-  } else {
-    let i: number
-    ;[i, rng] = nextInt(rng, config.professions.length)
-    profession = config.professions[i]
-  }
-  const loans = profession.startingLoans.map((l, i) => ({
-    id: `L${i + 1}`,
-    kind: 'starting' as const,
-    name: l.name,
-    principal: l.principal,
-    monthlyRateBps: l.monthlyRateBps,
-    assetId: null,
-  }))
-  return {
+  const c = options.config ?? DEFAULT_CONFIG
+  ensureValid(c)
+  const prof = options.professionId === undefined ? c.professions[0] : c.professions.find((p) => p.id === options.professionId)
+  if (!prof) throw new Error(`Unknown professionId: ${options.professionId}`)
+  const root = seedToRngState(seed)
+  const startExpenses = prof.expenses.reduce((a, e) => a + e.amount, 0)
+  const d: GameState = {
     schemaVersion: SCHEMA_VERSION,
-    configVersion: config.version,
+    configVersion: c.version,
     seed: String(seed),
-    rngState: rng,
+    rng: { market: seedToRngState(`${root}:market`), event: seedToRngState(`${root}:event`), cycle: seedToRngState(`${root}:cycle`) },
     turn: 1,
-    phase: 'draw',
+    maxTurns: c.maxTurns,
+    phase: 'action',
     status: { kind: 'playing' },
-    profession: { id: profession.id, name: profession.name },
-    salary: profession.salary,
-    livingExpenses: profession.livingExpenses,
-    cash: profession.startingCash,
-    assets: [],
-    loans,
-    hand: { event: null, opportunity: null },
-    pendingChoice: null,
+    profession: { id: prof.id, name: prof.name, digitalCashflowPct: prof.digitalCashflowPct },
+    salary: prof.salary,
+    expenseItems: prof.expenses.map((e) => ({ ...e })),
+    expenseDelta: 0,
+    expenseFloor: floorDiv(startExpenses * c.expenseFloorPct, 100),
+    cash: prof.startingCash,
+    loans: [],
+    board: [],
+    boardSlots: c.boardSlots,
+    market: { offers: [], rerollsThisTurn: 0 },
+    cycle: { current: 'stable', next: 'stable', monthsInState: 0 },
+    event: null,
+    pendingPayouts: [],
     winStreak: 0,
-    rules: {
-      maxTurns: config.maxTurns,
-      winStreakRequired: config.winStreakRequired,
-      bankLoanStep: config.bankLoan.step,
-      bankLoanRateBps: config.bankLoan.monthlyRateBps,
-      bankLoanLimit: profession.salary * config.bankLoan.maxPrincipalSalaryMultiple,
-    },
-    nextId: loans.length + 1,
-    processedRequestIds: [],
+    lastSettledTurn: 0,
+    lastSettledPassive: 0,
     lastSettlement: null,
-    history: [],
+    log: [],
+    nextUid: 1,
+    processedRequestIds: [],
+  }
+  startMonth(d, c)
+  return d
+}
+
+// --- month start -------------------------------------------------------------
+
+function forecast(d: GameState, c: GameConfig): Cycle {
+  const { current, monthsInState } = d.cycle
+  const t = c.cycleTransition
+  let r: number
+  if (current === 'stable') {
+    const order: Cycle[] = ['stable', 'boom', 'recession']
+    ;[r, d.rng.cycle] = pickWeighted(d.rng.cycle, order.map((k) => t.fromStable[k]))
+    return order[r]
+  }
+  if (monthsInState < t.minMonths) return current
+  ;[r, d.rng.cycle] = nextInt(d.rng.cycle, 100)
+  return r < t.returnToStablePct ? 'stable' : current
+}
+
+function drawOffers(d: GameState, c: GameConfig): string[] {
+  const tw = c.tierWeights.find((t) => d.turn >= t.fromTurn && d.turn <= t.toTurn)!
+  const offers: string[] = []
+  for (let i = 0; i < c.marketOffers; i++) {
+    let tierIdx: number
+    let k: number
+    ;[tierIdx, d.rng.market] = pickWeighted(d.rng.market, tw.weights)
+    const pool = c.cards.filter((x) => x.tier === tierIdx + 1)
+    ;[k, d.rng.market] = nextInt(d.rng.market, pool.length)
+    offers.push(pool[k].id)
+  }
+  return offers
+}
+
+function conditionMet(d: GameState, c: GameConfig, cond: NonNullable<GameConfig['events'][number]['condition']>): boolean {
+  if (cond.type === 'hasTag') return countTag(d, cond.tag, c) > 0
+  if (cond.type === 'minCash') return d.cash >= cond.amount
+  return d.lastSettledPassive >= cond.amount
+}
+
+function startMonth(d: GameState, c: GameConfig): void {
+  // 1. cycle: the forecast becomes current; month 1 is fixed stable.
+  if (d.turn === 1) d.cycle = { current: 'stable', next: 'stable', monthsInState: 1 }
+  else {
+    const prev = d.cycle.current
+    d.cycle.current = d.cycle.next
+    d.cycle.monthsInState = d.cycle.current === prev ? d.cycle.monthsInState + 1 : 1
+  }
+  d.cycle.next = forecast(d, c)
+  // 2. market
+  d.market = { offers: d.turn === 1 ? [...c.firstMonthMarket] : drawOffers(d, c), rerollsThisTurn: 0 }
+  d.processedRequestIds = []
+  // 3. event (ineligible events are excluded = "redraw")
+  d.event = null
+  d.phase = 'action'
+  if (d.turn < c.eventsFromTurn) return
+  const eligible = c.events.filter((e) => !e.condition || conditionMet(d, c, e.condition))
+  if (!eligible.length) return
+  let i: number
+  ;[i, d.rng.event] = pickWeighted(d.rng.event, eligible.map((e) => e.weight))
+  const ev = eligible[i]
+  d.event = { eventId: ev.id, optionId: null, resolved: false, cash: 0 }
+  if (ev.type === 'choice') d.phase = 'event'
+  else {
+    for (const fx of ev.effects ?? []) applyEffect(d, c, fx)
+    d.event.resolved = true
   }
 }
 
-// ---------------------------------------------------------------------------
-
-const err = (code: EngineErrorCode, message: string): EngineError => ({ code, message })
-
-const PHASE_OF: Record<GameAction['type'], readonly GamePhase[]> = {
-  DRAW_CARDS: ['draw'],
-  CHOOSE: ['choose'],
-  SETTLE: ['settle'],
-  TAKE_LOAN: ['draw', 'choose'],
-  REPAY_LOAN: ['draw', 'choose'],
+function applyEffect(d: GameState, c: GameConfig, fx: EventEffect): void {
+  const ev = d.event!
+  switch (fx.type) {
+    case 'cash': ev.cash += fx.amount; break
+    case 'cashSalaryMultiple': ev.cash += d.salary * fx.times; break
+    case 'salaryRaise': d.salary = floorDiv(d.salary * (100 + fx.pct), 100 * fx.roundTo) * fx.roundTo; break
+    case 'expensePermanent': d.expenseDelta += fx.amount; break
+    case 'cashPerTag': ev.cash += fx.amount * countTag(d, fx.tag, c); break
+    case 'loseCardElseCash': {
+      const owned = d.board.find((a) => a.cardId === fx.cardId)
+      if (owned) removeAsset(d, owned.uid)
+      else ev.cash += fx.amount
+      break
+    }
+    case 'passiveTax': ev.cash -= floorDiv(d.lastSettledPassive * fx.pct, 100); break
+    case 'gamble':
+      ev.cash -= fx.cost
+      d.pendingPayouts.push({ dueTurn: d.turn + 1, payouts: [...fx.payouts] })
+      break
+    case 'gainCard': {
+      const def = cardDef(fx.cardId, c)
+      d.board.push({ uid: newUid(d, 'A'), cardId: def.id, boughtTurn: d.turn, purchasePrice: def.price, loanId: null })
+      break
+    }
+  }
 }
 
-function newId(d: GameState, prefix: string): string {
-  const id = `${prefix}${d.nextId}`
-  d.nextId += 1
+// --- helpers -----------------------------------------------------------------
+
+function newUid(d: GameState, prefix: string): string {
+  const id = `${prefix}${d.nextUid}`
+  d.nextUid += 1
   return id
 }
 
-/** Add `amount` to the single merged bank loan (creates it if needed). */
-function addBankLoan(d: GameState, amount: Money): void {
-  const existing = bankLoan(d)
+function removeAsset(d: GameState, uid: string): void {
+  const a = d.board.find((x) => x.uid === uid)
+  d.board = d.board.filter((x) => x.uid !== uid)
+  if (a?.loanId) d.loans = d.loans.filter((l) => l.id !== a.loanId)
+}
+
+/** Personal and emergency loans are each merged into one line. */
+function addLoan(d: GameState, kind: Exclude<LoanKind, 'asset'>, amount: Money, rateBp: number): void {
+  const existing = d.loans.find((l) => l.kind === kind)
   if (existing) existing.principal += amount
-  else
-    d.loans.push({
-      id: newId(d, 'L'),
-      kind: 'bank',
-      name: '銀行貸款',
-      principal: amount,
-      monthlyRateBps: d.rules.bankLoanRateBps,
-      assetId: null,
-    })
+  else d.loans.push({ id: newUid(d, 'L'), kind, principal: amount, rateBp, assetUid: null })
   d.cash += amount
 }
 
-type Reducer<A extends GameAction> = (d: GameState, a: A, config: GameConfig) => EngineError | null
+const err = (code: EngineErrorCode, message: string): EngineError => ({ code, message })
 
-const draw: Reducer<Extract<GameAction, { type: 'DRAW_CARDS' }>> = (d, _a, config) => {
-  let rng = d.rngState
-  let ei: number
-  let oi: number
-  ;[ei, rng] = pickWeighted(rng, config.eventCards.map((c) => c.weight))
-  ;[oi, rng] = pickWeighted(rng, config.opportunityCards.map((c) => c.weight))
-  d.rngState = rng
-  d.hand = {
-    event: structuredClone(config.eventCards[ei]),
-    opportunity: structuredClone(config.opportunityCards[oi]),
-  }
-  d.phase = 'choose'
+// --- actions -----------------------------------------------------------------
+
+type A<T extends GameAction['type']> = Extract<GameAction, { type: T }>
+
+function resolveEvent(d: GameState, a: A<'RESOLVE_EVENT'>, c: GameConfig): EngineError | null {
+  const ev = d.event
+  const def = ev && c.events.find((e) => e.id === ev.eventId)
+  const opt = def?.options?.find((o) => o.id === a.optionId)
+  if (!ev || !opt) return err('INVALID_ACTION', `Unknown event option ${a.optionId}`)
+  if (!eventOptionEnabled(d, opt)) return err('NOT_ALLOWED', `Option ${opt.id} is not available`)
+  for (const fx of opt.effects) applyEffect(d, c, fx)
+  ev.optionId = opt.id
+  ev.resolved = true
+  d.phase = 'action'
   return null
 }
 
-const choose: Reducer<Extract<GameAction, { type: 'CHOOSE' }>> = (d, a) => {
-  const ev = d.hand.event
-  const op = d.hand.opportunity
-  if (!ev || !op) return err('INVALID_ACTION', 'No cards in hand')
-  const evChoice = eventChoices(d).find((c) => c.id === a.eventOptionId)
-  const opChoice = opportunityChoices(d).find((c) => c.id === a.opportunityOptionId)
-  if (!evChoice) return err('INVALID_CHOICE', `Unknown event option ${a.eventOptionId}`)
-  if (!opChoice) return err('INVALID_CHOICE', `Unknown opportunity option ${a.opportunityOptionId}`)
-  if (!evChoice.enabled) return err('CHOICE_UNAVAILABLE', `Event option ${evChoice.id}: ${evChoice.disabledReason}`)
-  if (!opChoice.enabled) return err('CHOICE_UNAVAILABLE', `Opportunity option ${opChoice.id}: ${opChoice.disabledReason}`)
-
-  // Opportunity first (its availability was shown against current cash), then the event.
-  const offer = op.offer
-  if (opChoice.id === 'buy' && offer.type === 'buyAsset') {
-    const t = offer.asset
-    const assetId = newId(d, 'A')
-    const mortgage = t.price - t.downPayment
-    let loanId: string | null = null
-    if (mortgage > 0) {
-      loanId = newId(d, 'L')
-      d.loans.push({
-        id: loanId, kind: 'mortgage', name: `${t.name} 房貸`,
-        principal: mortgage, monthlyRateBps: t.mortgageRateBps, assetId,
-      })
-    }
-    d.cash -= t.downPayment
-    d.assets.push({
-      id: assetId, templateId: t.id, kind: t.kind, name: t.name,
-      purchasePrice: t.price, downPayment: t.downPayment, monthlyIncome: t.monthlyIncome,
-      loanId, acquiredTurn: d.turn,
-    })
-  } else if (opChoice.id.startsWith('sell:') && offer.type === 'buyer') {
-    const assetId = opChoice.id.slice('sell:'.length)
-    const asset = d.assets.find((x) => x.id === assetId)
-    if (!asset) return err('INVALID_CHOICE', `Unknown asset ${assetId}`)
-    d.cash += opChoice.cashDelta // floor(price × bps) − mortgage, from saleProceeds
-    d.assets = d.assets.filter((x) => x.id !== assetId)
-    d.loans = d.loans.filter((l) => l.id !== asset.loanId)
+function buyOffer(d: GameState, a: A<'BUY_OFFER'>, c: GameConfig): EngineError | null {
+  if (!Number.isInteger(a.offerIndex) || a.offerIndex < 0 || a.offerIndex >= d.market.offers.length)
+    return err('INVALID_ACTION', 'Bad offerIndex')
+  const cardId = d.market.offers[a.offerIndex]
+  if (cardId === null) return err('NOT_ALLOWED', 'Offer already bought this month')
+  const def = cardDef(cardId, c)
+  if (d.board.length >= d.boardSlots) return err('BOARD_FULL', 'Asset board is full; sell first')
+  if (def.unique && d.board.some((x) => x.cardId === cardId)) return err('NOT_ALLOWED', `${def.name} is limited to 1`)
+  const { purchasePrice, downPayment, loan } = buyPricing(d, def, c)
+  if (d.cash < downPayment) return err('INSUFFICIENT_CASH', 'Not enough cash for the down payment')
+  if (loan > availableCredit(d, c)) return err('CREDIT_LIMIT', 'Asset loan exceeds credit limit')
+  const uid = newUid(d, 'A')
+  let loanId: string | null = null
+  if (loan > 0) {
+    loanId = newUid(d, 'L')
+    d.loans.push({ id: loanId, kind: 'asset', principal: loan, rateBp: c.assetLoanRateBp, assetUid: uid })
   }
-
-  const option = ev.options.find((o) => o.id === evChoice.id)!
-  for (const e of option.effects) {
-    if (e.type === 'cash') d.cash += e.amount
-    else if (e.type === 'expenseChange') d.livingExpenses = Math.max(0, d.livingExpenses + e.amount)
-    else if (e.type === 'salaryChange') d.salary = Math.max(0, d.salary + e.amount)
-    else addBankLoan(d, e.amount)
-  }
-  d.pendingChoice = { eventOptionId: evChoice.id, opportunityOptionId: opChoice.id }
-  d.phase = 'settle'
+  d.cash -= downPayment
+  d.board.push({ uid, cardId, boughtTurn: d.turn, purchasePrice, loanId })
+  d.market.offers[a.offerIndex] = null
   return null
 }
 
-const settle: Reducer<Extract<GameAction, { type: 'SETTLE' }>> = (d) => {
-  const passive = passiveIncome(d)
-  const payments = loanPayments(d)
-  const cashflow = d.salary + passive - d.livingExpenses - payments
-  const cashBefore = d.cash
-  d.cash += cashflow
-
-  // Cash < 0: the bank covers it automatically if it can; otherwise bankrupt.
-  let emergencyLoan = 0
-  let bankrupt = false
-  if (d.cash < 0) {
-    const step = d.rules.bankLoanStep
-    const needed = ceilDiv(-d.cash, step) * step
-    if (bankDebt(d) + needed <= d.rules.bankLoanLimit) {
-      addBankLoan(d, needed)
-      emergencyLoan = needed
-    } else {
-      bankrupt = true
-    }
-  }
-
-  // Win check uses the statement that was just settled.
-  const winConditionMet = !bankrupt && passive >= d.livingExpenses + payments
-  d.winStreak = winConditionMet ? d.winStreak + 1 : 0
-  const report = {
-    turn: d.turn, salary: d.salary, passiveIncome: passive, livingExpenses: d.livingExpenses,
-    loanPayments: payments, cashflow, cashBefore, emergencyLoan, cashAfter: d.cash, winConditionMet,
-  }
-  d.lastSettlement = report
-  d.history.push({
-    turn: d.turn,
-    eventCardId: d.hand.event?.id ?? '',
-    eventOptionId: d.pendingChoice?.eventOptionId ?? '',
-    opportunityCardId: d.hand.opportunity?.id ?? '',
-    opportunityOptionId: d.pendingChoice?.opportunityOptionId ?? '',
-    settlement: report,
-  })
-
-  // checkEnd
-  if (bankrupt) d.status = { kind: 'lost', turn: d.turn, reason: 'bankrupt' }
-  else if (d.winStreak >= d.rules.winStreakRequired)
-    d.status = { kind: 'won', turn: d.turn, reason: 'passive_income_covers_expenses' }
-  else if (d.turn >= d.rules.maxTurns) d.status = { kind: 'lost', turn: d.turn, reason: 'out_of_time' }
-
-  if (d.status.kind !== 'playing') {
-    d.phase = 'ended'
-  } else {
-    d.turn += 1
-    d.phase = 'draw'
-    d.hand = { event: null, opportunity: null }
-    d.pendingChoice = null
-    d.processedRequestIds = []
-  }
+function sellAsset(d: GameState, a: A<'SELL_ASSET'>, c: GameConfig): EngineError | null {
+  const asset = d.board.find((x) => x.uid === a.uid)
+  if (!asset) return err('INVALID_ACTION', `Unknown asset ${a.uid}`)
+  if (asset.boughtTurn >= d.turn) return err('NOT_ALLOWED', 'Cannot sell in the month of purchase')
+  const proceeds = saleProceeds(d, asset, c)
+  if (d.cash + proceeds < 0) return err('INSUFFICIENT_CASH', 'Not enough cash to cover the loan shortfall')
+  d.cash += proceeds
+  removeAsset(d, asset.uid)
   return null
 }
 
-const takeLoan: Reducer<Extract<GameAction, { type: 'TAKE_LOAN' }>> = (d, a) => {
-  if (!isMoney(a.amount) || a.amount <= 0 || a.amount % d.rules.bankLoanStep !== 0)
-    return err('INVALID_ACTION', `Loan amount must be a positive multiple of ${d.rules.bankLoanStep}`)
-  if (bankDebt(d) + a.amount > d.rules.bankLoanLimit) return err('LOAN_LIMIT', 'Bank loan limit exceeded')
-  addBankLoan(d, a.amount)
+function moveAsset(d: GameState, a: A<'MOVE_ASSET'>): EngineError | null {
+  const from = d.board.findIndex((x) => x.uid === a.uid)
+  if (from < 0) return err('INVALID_ACTION', `Unknown asset ${a.uid}`)
+  if (!Number.isInteger(a.toIndex) || a.toIndex < 0 || a.toIndex >= d.board.length) return err('INVALID_ACTION', 'Bad toIndex')
+  const [item] = d.board.splice(from, 1)
+  d.board.splice(a.toIndex, 0, item)
   return null
 }
 
-const repayLoan: Reducer<Extract<GameAction, { type: 'REPAY_LOAN' }>> = (d, a) => {
+function takeLoan(d: GameState, a: A<'TAKE_LOAN'>, c: GameConfig): EngineError | null {
+  const step = c.personalLoan.step
+  if (!isMoney(a.amount) || a.amount <= 0 || a.amount % step !== 0) return err('INVALID_ACTION', `Loan must be a positive multiple of ${step}`)
+  if (a.amount > availableCredit(d, c)) return err('CREDIT_LIMIT', 'Exceeds credit limit')
+  addLoan(d, 'personal', a.amount, c.personalLoan.rateBp)
+  return null
+}
+
+function repayLoan(d: GameState, a: A<'REPAY_LOAN'>, c: GameConfig): EngineError | null {
   const loan = d.loans.find((l) => l.id === a.loanId)
-  if (!loan) return err('UNKNOWN_LOAN', `Unknown loan ${a.loanId}`)
-  if (loan.kind === 'mortgage') return err('INVALID_ACTION', 'Mortgages are repaid by selling the asset')
-  if (!isMoney(a.amount) || a.amount <= 0 || a.amount > loan.principal)
-    return err('INVALID_ACTION', 'Repay amount must be a positive integer ≤ principal')
-  if (a.amount > d.cash) return err('INSUFFICIENT_CASH', 'Not enough cash to repay')
+  if (!loan) return err('INVALID_ACTION', `Unknown loan ${a.loanId}`)
+  if (loan.kind === 'asset') return err('NOT_ALLOWED', 'Asset loans are repaid by selling the asset')
+  const step = loan.kind === 'personal' ? c.personalLoan.step : c.emergencyLoan.step
+  if (!isMoney(a.amount) || a.amount <= 0 || a.amount > loan.principal || (a.amount % step !== 0 && a.amount !== loan.principal))
+    return err('INVALID_ACTION', `Repay a multiple of ${step} or the full principal`)
+  if (a.amount > d.cash) return err('INSUFFICIENT_CASH', 'Not enough cash')
   d.cash -= a.amount
   loan.principal -= a.amount
   if (loan.principal === 0) d.loans = d.loans.filter((l) => l.id !== loan.id)
   return null
 }
 
-function validateEnvelope(state: GameState, action: GameAction): EngineError | null {
-  if (!action || typeof action !== 'object' || !(action.type in PHASE_OF))
-    return err('INVALID_ACTION', `Unknown action type ${(action as { type?: unknown })?.type}`)
-  if (state.status.kind !== 'playing') return err('GAME_OVER', 'The game has ended')
-  if (action.turn !== state.turn) return err('WRONG_TURN', `Action for turn ${action.turn}, game is on turn ${state.turn}`)
-  if (!PHASE_OF[action.type].includes(state.phase))
-    return err('WRONG_PHASE', `${action.type} not allowed in phase ${state.phase}`)
-  if ((action.type === 'TAKE_LOAN' || action.type === 'REPAY_LOAN') && !action.requestId)
-    return err('INVALID_ACTION', `${action.type} requires a requestId`)
-  if (action.requestId && state.processedRequestIds.includes(action.requestId))
-    return err('DUPLICATE_REQUEST', `requestId ${action.requestId} already applied`)
+function reroll(d: GameState, c: GameConfig): EngineError | null {
+  const cost = rerollCost(d, c)
+  if (d.cash < cost) return err('INSUFFICIENT_CASH', `Reroll costs ${cost}`)
+  d.cash -= cost
+  d.market.offers = drawOffers(d, c)
+  d.market.rerollsThisTurn += 1
   return null
 }
 
-export function dispatch(state: GameState, action: GameAction, config: GameConfig = DEFAULT_CONFIG): DispatchResult {
-  const envelopeError = validateEnvelope(state, action)
-  if (envelopeError) return { state, error: envelopeError }
-  const d = structuredClone(state)
-  let error: EngineError | null
-  switch (action.type) {
-    case 'DRAW_CARDS': error = draw(d, action, config); break
-    case 'CHOOSE': error = choose(d, action, config); break
-    case 'SETTLE': error = settle(d, action, config); break
-    case 'TAKE_LOAN': error = takeLoan(d, action, config); break
-    case 'REPAY_LOAN': error = repayLoan(d, action, config); break
+/** GAME_DESIGN §2 steps 1–9 (+ D-005: win check uses baseline = stable-cycle passive). */
+function endTurn(d: GameState, c: GameConfig): EngineError | null {
+  if (d.lastSettledTurn >= d.turn) return err('DUPLICATE_REQUEST', 'Month already settled')
+  const pb = passiveBreakdown(d, c)
+  const baseline = passiveBreakdown({ ...d, cycle: { ...d.cycle, current: 'stable' } }, c).passive
+  const exp = expenses(d, c)
+  const int = interest(d)
+  const total = exp + int
+  let payout = 0
+  for (const p of d.pendingPayouts.filter((x) => x.dueTurn === d.turn)) {
+    let k: number
+    ;[k, d.rng.event] = nextInt(d.rng.event, p.payouts.length)
+    payout += p.payouts[k]
   }
-  if (error) return { state, error }
-  // SETTLE clears the list when it advances the turn; record only same-turn ids.
+  d.pendingPayouts = d.pendingPayouts.filter((x) => x.dueTurn > d.turn)
+  const eventCash = d.event?.cash ?? 0
+  const cashBefore = d.cash
+  d.cash += d.salary + pb.passive - total + eventCash + payout
+
+  let emergencyLoan = 0
+  let bankrupt = false
+  if (d.cash < 0) {
+    const step = c.emergencyLoan.step
+    const needed = ceilDiv(-d.cash, step) * step
+    if (totalDebt(d) + needed <= creditLimit(d, c)) {
+      addLoan(d, 'emergency', needed, c.emergencyLoan.rateBp)
+      emergencyLoan = needed
+    } else bankrupt = true
+  }
+  const winConditionMet = !bankrupt && baseline >= total
+  d.winStreak = winConditionMet ? d.winStreak + 1 : 0
+  const report: SettlementReport = {
+    turn: d.turn, cycle: d.cycle.current, salary: d.salary, passive: pb.passive, baselinePassive: baseline,
+    base: pb.base, mult: pb.mult, expenses: exp, interest: int, totalExpense: total, eventCash, payout,
+    cashBefore, emergencyLoan, cashAfter: d.cash, winConditionMet,
+  }
+  d.lastSettlement = report
+  d.log.push(report)
+  d.lastSettledTurn = d.turn
+  d.lastSettledPassive = pb.passive
+
+  if (bankrupt) d.status = { kind: 'lost', turn: d.turn, reason: 'bankrupt' }
+  else if (d.winStreak >= c.winStreakRequired) d.status = { kind: 'won', turn: d.turn }
+  else if (d.turn >= d.maxTurns) d.status = { kind: 'lost', turn: d.turn, reason: 'timeout' }
+
+  if (d.status.kind !== 'playing') {
+    d.phase = 'ended'
+    return null
+  }
+  d.turn += 1
+  startMonth(d, c)
+  return null
+}
+
+const ACTION_PHASE: Record<GameAction['type'], 'event' | 'action'> = {
+  RESOLVE_EVENT: 'event', BUY_OFFER: 'action', SELL_ASSET: 'action', MOVE_ASSET: 'action',
+  TAKE_LOAN: 'action', REPAY_LOAN: 'action', REROLL_MARKET: 'action', END_TURN: 'action',
+}
+
+export function dispatch(state: GameState, action: GameAction, config: GameConfig = DEFAULT_CONFIG): DispatchResult {
+  if (!action || typeof action !== 'object' || !(action.type in ACTION_PHASE))
+    return { state, error: err('INVALID_ACTION', `Unknown action ${(action as { type?: unknown })?.type}`) }
+  if (state.status.kind !== 'playing') return { state, error: err('GAME_OVER', 'The game has ended') }
+  if (action.turn !== state.turn) return { state, error: err('WRONG_TURN', `Action for turn ${action.turn}, game is on ${state.turn}`) }
+  if (ACTION_PHASE[action.type] !== state.phase) return { state, error: err('WRONG_PHASE', `${action.type} not allowed in ${state.phase}`) }
+  if (action.requestId && state.processedRequestIds.includes(action.requestId))
+    return { state, error: err('DUPLICATE_REQUEST', `requestId ${action.requestId} already applied`) }
+  const d = structuredClone(state)
+  let e: EngineError | null
+  switch (action.type) {
+    case 'RESOLVE_EVENT': e = resolveEvent(d, action, config); break
+    case 'BUY_OFFER': e = buyOffer(d, action, config); break
+    case 'SELL_ASSET': e = sellAsset(d, action, config); break
+    case 'MOVE_ASSET': e = moveAsset(d, action); break
+    case 'TAKE_LOAN': e = takeLoan(d, action, config); break
+    case 'REPAY_LOAN': e = repayLoan(d, action, config); break
+    case 'REROLL_MARKET': e = reroll(d, config); break
+    case 'END_TURN': e = endTurn(d, config); break
+  }
+  if (e) return { state, error: e }
   if (action.requestId && d.turn === state.turn) d.processedRequestIds.push(action.requestId)
   return { state: d }
 }
 
-/** `dispatch` without the error channel (ARCHITECTURE.md `step`). */
+/** `dispatch` without the error channel (ARCHITECTURE.md `step(state, action)`). */
 export function step(state: GameState, action: GameAction, config: GameConfig = DEFAULT_CONFIG): GameState {
   return dispatch(state, action, config).state
 }
@@ -322,7 +377,7 @@ export function step(state: GameState, action: GameAction, config: GameConfig = 
 export interface GameStore {
   getState(): GameState
   dispatch(action: GameAction): DispatchResult
-  /** Called after every accepted action. Returns an unsubscribe function. */
+  /** Called after each accepted action. Returns unsubscribe. */
   subscribe(listener: (state: GameState) => void): () => void
 }
 
@@ -333,12 +388,12 @@ export function createGameStore(seed: number | string, options: NewGameOptions =
   return {
     getState: () => state,
     dispatch(action) {
-      const result = dispatch(state, action, config)
-      if (!result.error) {
-        state = result.state
+      const r = dispatch(state, action, config)
+      if (!r.error) {
+        state = r.state
         for (const l of [...listeners]) l(state)
       }
-      return result
+      return r
     },
     subscribe(listener) {
       listeners.add(listener)

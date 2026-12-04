@@ -1,308 +1,310 @@
 /**
- * Engine ↔ UI contract (引擎／前端契約).
+ * Engine ↔ UI contract (引擎／前端契約) — Sprint 1.
+ * Rules: docs/GAME_DESIGN.md, numbers: docs/BALANCE.md (copied into config/).
  *
- * The engine is pure TypeScript: no React, no DOM, no browser APIs.
- * The UI reads `GameState` (plus selectors) and sends `GameAction`s through
- * `step()` / `dispatch()`. Game rules never live in UI components.
+ * The engine is pure TypeScript (no React / DOM / browser APIs). The UI reads
+ * `GameState` + selectors and sends `GameAction`s through `dispatch()`/`step()`.
  *
- * MONEY: every `Money` value is an INTEGER number of minor currency units
- * (1 major unit = 100 minor units, i.e. "cents"). Never store fractions.
- * Display formatting is the UI's job (`formatMoney` is a debug helper).
+ * MONEY: every `Money` value is an INTEGER number of 元 — the game's smallest
+ * unit (GAME_DESIGN §0: 「全部整數元，最小單位 = 1 元」). Never fractional.
+ * Rates are integer basis points (bp, 1/10000); multipliers and percentages
+ * are integer permille (‰, 1/1000) or percent as named.
  *
- * TIME: one turn = one month (D-004). All income / expense figures are monthly.
+ * TIME: one turn = one month (D-004); maxTurns = 24 (config).
  *
  * Changing this file is a contract change: notify engine + frontend owners.
  */
 
-/** Integer minor currency units (cents). */
+/** Integer 元. */
 export type Money = number
-/** Basis points: 1 bps = 0.01 %. 100 bps = 1 %. Integer. */
-export type Bps = number
+/** Integer basis points (100 bp = 1 %). */
+export type Bp = number
+/** Integer permille (1000 = ×1.000). */
+export type Permille = number
 
 // ---------------------------------------------------------------------------
-// Phase machine & status
+// Phase machine
 // ---------------------------------------------------------------------------
 
 /**
- * Turn phase machine:
- *   draw  --DRAW_CARDS-->  choose  --CHOOSE-->  settle  --SETTLE--> (checkEnd)
- *     ^                                                                 |
- *     +--------------------- next turn (still playing) <---------------+
- *   checkEnd may instead move to `ended` (won or lost).
+ * Step within the month (GAME_DESIGN §0.1). Month start is automatic (cycle
+ * switch, market refresh, event draw) and lands in:
+ *   'event'  — a choice event must be answered (RESOLVE_EVENT) first
+ *   'action' — free actions; END_TURN settles the month
+ *   'ended'  — game over; see `status` for the outcome
+ * END_TURN settles, then checks bankrupt → won → timeout.
  */
-export type GamePhase = 'draw' | 'choose' | 'settle' | 'ended'
+export type GamePhase = 'event' | 'action' | 'ended'
 
-export type LoseReason =
-  /** Reached maxTurns without meeting the win condition. */
-  | 'out_of_time'
-  /** Cash < 0 after settlement and the bank would not lend enough to cover it. */
-  | 'bankrupt'
+export type LoseReason = 'timeout' | 'bankrupt'
 
 /**
- * Win condition (D-004, CQ-001): checked after every settlement —
- * passive income >= total expenses for 2 consecutive turns
- * (`rules.winStreakRequired`, default 2). Note: >=, not >.
+ * Outcome. Win (D-004, CQ-001, D-005): after settlement, BASELINE passive
+ * income (computed under the 'stable' cycle) >= total expenses (incl.
+ * interest) for 2 consecutive turns. Note >=, not >.
  */
-export type WinReason = 'passive_income_covers_expenses'
-
 export type GameStatus =
   | { kind: 'playing' }
-  | { kind: 'won'; turn: number; reason: WinReason }
+  | { kind: 'won'; turn: number }
   | { kind: 'lost'; turn: number; reason: LoseReason }
 
+export type Cycle = 'stable' | 'boom' | 'recession'
+
+export type CardTag = 'property' | 'market' | 'physical' | 'digital' | 'frugal'
+
 // ---------------------------------------------------------------------------
-// Professions, assets, loans
+// Config shapes (tables from docs/BALANCE.md)
 // ---------------------------------------------------------------------------
 
-export interface StartingLoan {
-  name: string
-  principal: Money
-  monthlyRateBps: Bps
+export interface ExpenseItem {
+  id: string
+  label: string
+  amount: Money
 }
 
-export interface Profession {
+export interface ProfessionDef {
   id: string
   name: string
-  /** Monthly salary (active income). */
   salary: Money
-  /** Monthly living expenses, excluding loan payments. */
-  livingExpenses: Money
+  /** Fixed monthly expense lines (rent, living, existing debt payments). */
+  expenses: ExpenseItem[]
   startingCash: Money
-  startingLoans: StartingLoan[]
+  /** Digital-card cashflow bonus in percent (engineer 125 = +25 %, floor). 100 = none. */
+  digitalCashflowPct: number
 }
 
-export type AssetKind = 'stock' | 'real_estate' | 'business'
-
-/** An asset offered by an opportunity card (config data). */
-export interface AssetTemplate {
+export interface OpportunityCardDef {
   id: string
-  kind: AssetKind
   name: string
-  /** Full purchase price (book value). */
+  tag: CardTag
+  /** 1–3 = market tier; 0 = never in the market (e.g. event-granted cards). */
+  tier: 0 | 1 | 2 | 3
   price: Money
-  /** Cash paid now. price - downPayment is financed by a mortgage. */
-  downPayment: Money
-  /** Gross monthly passive income produced by the asset. */
-  monthlyIncome: Money
-  /** Monthly interest rate of the attached mortgage (ignored if fully paid in cash). */
-  mortgageRateBps: Bps
+  /** Down payment percent (100 = all cash). Rest becomes an asset loan. */
+  downPaymentPct: number
+  /** Face monthly cashflow. */
+  cashflow: Money
+  /** Cashflow factor in specific cycles (‰), e.g. { boom: 1500 }. */
+  cycleCashflow?: Partial<Record<Cycle, Permille>>
+  /** +amount per OTHER owned card with this tag (synergy). */
+  synergy?: { tag: CardTag; amount: Money }
+  /** Additive multiplier bonus in ‰ ("複利 +x"). */
+  multAdd?: Permille
+  /** Multiplicative multiplier in ‰ ("複利 ×y"). */
+  multTimes?: Permille
+  /** Monthly expense reduction (frugal cards). */
+  expenseReduction?: Money
+  /** Only one copy may be owned. */
+  unique?: boolean
+  /** Buy/sell prices ignore the economy cycle (bonds). */
+  ignoresCycle?: boolean
 }
 
-/** An asset the player owns. */
-export interface Asset {
-  id: string
-  templateId: string
-  kind: AssetKind
-  name: string
-  purchasePrice: Money
-  downPayment: Money
-  monthlyIncome: Money
-  /** Attached mortgage loan id, if any. */
-  loanId: string | null
-  acquiredTurn: number
-}
+export type EventCondition =
+  | { type: 'hasTag'; tag: CardTag }
+  | { type: 'minCash'; amount: Money }
+  /** Uses passive income of the last settlement. */
+  | { type: 'minPassive'; amount: Money }
 
-export type LoanKind = 'bank' | 'mortgage' | 'starting'
-
-/**
- * Loans are interest-only in v0: the monthly payment is the interest,
- * principal is repaid explicitly (REPAY_LOAN) or on asset sale (mortgage).
- * Payment = ceil(principal * monthlyRateBps / 10000) — see money.ts.
- */
-export interface Loan {
-  id: string
-  kind: LoanKind
-  name: string
-  principal: Money
-  monthlyRateBps: Bps
-  /** For mortgages: the asset securing it. */
-  assetId: string | null
-}
-
-// ---------------------------------------------------------------------------
-// Cards
-// ---------------------------------------------------------------------------
-
-export type Effect =
-  /** One-time cash change (negative = cost). */
+export type EventEffect =
+  /** One-time cash, applied at this month's settlement. */
   | { type: 'cash'; amount: Money }
-  /** Permanent change to monthly living expenses. */
-  | { type: 'expenseChange'; amount: Money }
-  /** Permanent change to monthly salary. */
-  | { type: 'salaryChange'; amount: Money }
-  /** Borrow from the bank now (adds to bank loan and cash). Must fit the limit. */
-  | { type: 'bankLoan'; amount: Money }
+  /** One-time cash = salary × times. */
+  | { type: 'cashSalaryMultiple'; times: number }
+  /** Permanent salary raise: floor(salary × (100+pct)/100 / roundTo) × roundTo. */
+  | { type: 'salaryRaise'; pct: number; roundTo: Money }
+  /** Permanent monthly expense change. */
+  | { type: 'expensePermanent'; amount: Money }
+  /** One-time cash per owned card with tag. */
+  | { type: 'cashPerTag'; tag: CardTag; amount: Money }
+  /** Lose an owned card instead of paying cash (E06). */
+  | { type: 'loseCardElseCash'; cardId: string; amount: Money }
+  /** One-time cash = −floor(last settled passive × pct / 100). */
+  | { type: 'passiveTax'; pct: number }
+  /** Pay `cost` this month; next settlement pays a uniformly random payout. */
+  | { type: 'gamble'; cost: Money; payouts: Money[] }
+  /** Gain a card onto the board for free (no loan). Needs a free slot. */
+  | { type: 'gainCard'; cardId: string }
 
 export interface EventOption {
   id: string
   label: string
-  effects: Effect[]
+  effects: EventEffect[]
 }
 
-/** Life event. options[0] is the DEFAULT option (what a passive player gets). */
-export interface EventCard {
+export interface EventCardDef {
   id: string
-  kind: 'event'
-  title: string
-  description: string
-  /** Relative draw weight (integer ≥ 1). */
+  name: string
+  type: 'luck' | 'mishap' | 'choice'
   weight: number
-  options: EventOption[]
+  condition?: EventCondition
+  /** Non-choice events: applied automatically at month start. */
+  effects?: EventEffect[]
+  /** Choice events: the player must pick one (phase 'event'). */
+  options?: EventOption[]
 }
 
-export type Offer =
-  | { type: 'buyAsset'; asset: AssetTemplate }
-  /** A buyer for one asset of `assetKind`, paying purchasePrice * priceBps / 10000 (floored). */
-  | { type: 'buyer'; assetKind: AssetKind; priceBps: Bps }
-  /** Nothing on offer this month. */
-  | { type: 'none' }
-
-export interface OpportunityCard {
-  id: string
-  kind: 'opportunity'
-  title: string
-  description: string
-  weight: number
-  offer: Offer
+export interface CycleDef {
+  /** Buy price factor, percent. */
+  buyPct: number
+  /** Sell price factor, percent. */
+  sellPct: number
 }
 
-export type Card = EventCard | OpportunityCard
-
-/**
- * A selectable option shown to the player this turn.
- * Event option ids come from the card; opportunity ids are
- * `'buy'`, `'pass'` or `'sell:<assetId>'`.
- */
-export interface Choice {
-  id: string
-  label: string
-  enabled: boolean
-  /** Why it is disabled (machine-readable), when enabled === false. */
-  disabledReason?: 'insufficient_cash' | 'loan_limit'
-  /** Immediate cash change if chosen (positive = player receives). */
-  cashDelta: Money
-  /** Change to monthly passive income if chosen. */
-  passiveIncomeDelta: Money
-  /** Change to monthly salary if chosen. */
-  salaryDelta: Money
-  /** Change to monthly total expenses if chosen (incl. new loan interest). */
-  expenseDelta: Money
+export interface GameConfig {
+  version: string
+  maxTurns: number
+  winStreakRequired: number
+  boardSlots: number
+  marketOffers: number
+  rerollBaseCost: Money
+  rerollStepCost: Money
+  /** Credit limit = salaryMultiple × salary + passiveMultiple × last settled passive. */
+  creditLimit: { salaryMultiple: number; passiveMultiple: number }
+  assetLoanRateBp: Bp
+  personalLoan: { step: Money; rateBp: Bp }
+  emergencyLoan: { step: Money; rateBp: Bp }
+  /** Sell price = floor(list price × sellBasePct% × cycle sellPct%). */
+  sellBasePct: number
+  /** Expenses can't drop below floor(starting expenses × pct / 100). */
+  expenseFloorPct: number
+  cycles: Record<Cycle, CycleDef>
+  /** Transition weights (stable) and min duration / exit chance (boom/recession). */
+  cycleTransition: {
+    fromStable: Record<Cycle, number>
+    minMonths: number
+    /** Percent chance per month to return to stable once minMonths reached. */
+    returnToStablePct: number
+  }
+  /** Tier weights by month range (inclusive). */
+  tierWeights: { fromTurn: number; toTurn: number; weights: [number, number, number] }[]
+  /** Fixed market for month 1. */
+  firstMonthMarket: string[]
+  /** Events start from this month. */
+  eventsFromTurn: number
+  professions: ProfessionDef[]
+  cards: OpportunityCardDef[]
+  events: EventCardDef[]
 }
 
 // ---------------------------------------------------------------------------
-// Statements & history
+// State
 // ---------------------------------------------------------------------------
 
-/** Monthly financial statement (computed by `financialStatement` selector). */
-export interface FinancialStatement {
-  salary: Money
-  passiveIncome: Money
-  totalIncome: Money
-  livingExpenses: Money
-  loanPayments: Money
-  totalExpenses: Money
-  /** totalIncome - totalExpenses (per turn = per month). */
-  monthlyCashflow: Money
+export type LoanKind = 'asset' | 'personal' | 'emergency'
+
+export interface Loan {
+  id: string
+  kind: LoanKind
+  principal: Money
+  rateBp: Bp
+  /** Asset loans: the owned asset's uid. */
+  assetUid: string | null
+}
+
+export interface OwnedAsset {
+  uid: string
+  cardId: string
+  boughtTurn: number
+  /** What was actually paid in total (cycle-adjusted list price). */
+  purchasePrice: Money
+  loanId: string | null
+}
+
+export interface MonthEvent {
+  eventId: string
+  /** Chosen option id for choice events, null until resolved / for non-choice. */
+  optionId: string | null
+  resolved: boolean
+  /** One-time cash to apply at this month's settlement. */
   cash: Money
-  assetsValue: Money
-  liabilities: Money
-  netWorth: Money
+}
+
+export interface PendingPayout {
+  dueTurn: number
+  payouts: Money[]
 }
 
 export interface SettlementReport {
   turn: number
+  cycle: Cycle
   salary: Money
-  passiveIncome: Money
-  livingExpenses: Money
-  loanPayments: Money
-  cashflow: Money
+  /** floor(base × mult / 1000), current cycle — what was paid. */
+  passive: Money
+  /** D-005: passive under the 'stable' cycle — what the win check uses. */
+  baselinePassive: Money
+  base: Money
+  mult: Permille
+  expenses: Money
+  interest: Money
+  totalExpense: Money
+  eventCash: Money
+  payout: Money
   cashBefore: Money
-  /** Automatic bank loan taken to cover negative cash (0 if none). */
   emergencyLoan: Money
   cashAfter: Money
-  /** passiveIncome >= totalExpenses at this settlement. */
   winConditionMet: boolean
 }
 
-export interface TurnRecord {
-  turn: number
-  eventCardId: string
-  eventOptionId: string
-  opportunityCardId: string
-  opportunityOptionId: string
-  settlement: SettlementReport
-}
-
-/** Rules snapshotted into the state at newGame (so saves stay consistent). */
-export interface GameRules {
-  maxTurns: number
-  winStreakRequired: number
-  bankLoanStep: Money
-  bankLoanRateBps: Bps
-  /** Max total bank-loan principal. */
-  bankLoanLimit: Money
-}
-
-// ---------------------------------------------------------------------------
-// GameState
-// ---------------------------------------------------------------------------
-
-/** Fully JSON-serializable. Never mutated by the engine (new object per step). */
 export interface GameState {
   schemaVersion: number
   configVersion: string
   seed: string
-  /** mulberry32 internal state (uint32). */
-  rngState: number
-  /** Current turn (month), 1-based. */
+  /** Split RNG streams (uint32 mulberry32 states). */
+  rng: { market: number; event: number; cycle: number }
+  /** Current month, 1-based. */
   turn: number
+  maxTurns: number
   phase: GamePhase
   status: GameStatus
-  profession: { id: string; name: string }
+  profession: { id: string; name: string; digitalCashflowPct: number }
   salary: Money
-  livingExpenses: Money
+  /** Fixed expense lines from the profession (not repayable in Sprint 1). */
+  expenseItems: ExpenseItem[]
+  /** Permanent event changes to expenses (sum). */
+  expenseDelta: Money
+  /** floor(starting expenses × 60 %). */
+  expenseFloor: Money
   cash: Money
-  assets: Asset[]
   loans: Loan[]
-  /** Cards drawn this turn (snapshots), null in `draw` phase. */
-  hand: { event: EventCard | null; opportunity: OpportunityCard | null }
-  /** Choice made this turn (set in `choose`, cleared at next turn). */
-  pendingChoice: { eventOptionId: string; opportunityOptionId: string } | null
-  /** Consecutive settlements with passive income >= total expenses (win at rules.winStreakRequired). */
+  /** Ordered left → right, at most boardSlots. Order matters for multipliers. */
+  board: OwnedAsset[]
+  boardSlots: number
+  /** Card ids on offer; null = bought this month. */
+  market: { offers: (string | null)[]; rerollsThisTurn: number }
+  cycle: { current: Cycle; next: Cycle; monthsInState: number }
+  event: MonthEvent | null
+  pendingPayouts: PendingPayout[]
   winStreak: number
-  rules: GameRules
-  /** Monotonic id counter for assets/loans. */
-  nextId: number
-  /** requestIds already applied this turn (idempotency for loan actions). */
-  processedRequestIds: string[]
+  lastSettledTurn: number
+  lastSettledPassive: Money
   lastSettlement: SettlementReport | null
-  history: TurnRecord[]
+  log: SettlementReport[]
+  nextUid: number
+  /** requestIds applied this turn (optional client de-dup). */
+  processedRequestIds: string[]
 }
 
 // ---------------------------------------------------------------------------
 // Actions
 // ---------------------------------------------------------------------------
 
-/**
- * Every action carries the `turn` it was issued for. Actions for another turn,
- * in the wrong phase, after the game ended, or with an already-used
- * `requestId` are rejected without changing state.
- */
+interface Base {
+  /** The turn the action was issued for; must equal state.turn. */
+  turn: number
+  /** Optional client id; a repeated id in the same turn is rejected. */
+  requestId?: string
+}
+
 export type GameAction =
-  | { type: 'DRAW_CARDS'; turn: number; requestId?: string }
-  | {
-      type: 'CHOOSE'
-      turn: number
-      eventOptionId: string
-      opportunityOptionId: string
-      requestId?: string
-    }
-  /** Allowed in draw/choose. amount must be a positive multiple of rules.bankLoanStep. */
-  | { type: 'TAKE_LOAN'; turn: number; amount: Money; requestId: string }
-  /** Allowed in draw/choose. Repays bank/starting loans (not mortgages). */
-  | { type: 'REPAY_LOAN'; turn: number; loanId: string; amount: Money; requestId: string }
-  /** Settles the month and runs checkEnd. */
-  | { type: 'SETTLE'; turn: number; requestId?: string }
+  | (Base & { type: 'RESOLVE_EVENT'; optionId: string })
+  | (Base & { type: 'BUY_OFFER'; offerIndex: number })
+  | (Base & { type: 'SELL_ASSET'; uid: string })
+  | (Base & { type: 'MOVE_ASSET'; uid: string; toIndex: number })
+  | (Base & { type: 'TAKE_LOAN'; amount: Money })
+  | (Base & { type: 'REPAY_LOAN'; loanId: string; amount: Money })
+  | (Base & { type: 'REROLL_MARKET' })
+  | (Base & { type: 'END_TURN' })
 
 export type GameActionType = GameAction['type']
 
@@ -312,52 +314,75 @@ export type EngineErrorCode =
   | 'WRONG_PHASE'
   | 'DUPLICATE_REQUEST'
   | 'INVALID_ACTION'
-  | 'INVALID_CHOICE'
-  | 'CHOICE_UNAVAILABLE'
-  | 'LOAN_LIMIT'
   | 'INSUFFICIENT_CASH'
-  | 'UNKNOWN_LOAN'
+  | 'CREDIT_LIMIT'
+  | 'BOARD_FULL'
+  | 'NOT_ALLOWED'
 
 export interface EngineError {
   code: EngineErrorCode
   message: string
 }
 
-/** On error, `state` is the exact input state (same reference). */
+/** On error `state` is the exact input object (unchanged). */
 export interface DispatchResult {
   state: GameState
   error?: EngineError
 }
 
-/** What the UI can do right now (from `availableActions` selector). */
+// ---------------------------------------------------------------------------
+// Selector outputs
+// ---------------------------------------------------------------------------
+
+export interface PassiveBreakdown {
+  /** Per board slot, left → right. */
+  cards: { uid: string; cardId: string; cashflow: Money }[]
+  base: Money
+  mult: Permille
+  passive: Money
+}
+
+export interface SettlementPreview {
+  salary: Money
+  passive: Money
+  baselinePassive: Money
+  expenses: Money
+  interest: Money
+  totalExpense: Money
+  eventCash: Money
+  /** salary + passive − totalExpense + eventCash (before emergency loans / payouts). */
+  netCashflow: Money
+  cashAfter: Money
+  winConditionMet: boolean
+}
+
+export interface BuyPreview {
+  offerIndex: number
+  cardId: string
+  purchasePrice: Money
+  downPayment: Money
+  loan: Money
+  passiveBefore: Money
+  passiveAfter: Money
+  totalExpenseBefore: Money
+  totalExpenseAfter: Money
+  /** passive / totalExpense in ‰ (capped at 1000 = 100 %). */
+  progressBefore: Permille
+  progressAfter: Permille
+  enabled: boolean
+  disabledReason?: 'insufficient_cash' | 'credit_limit' | 'board_full' | 'unique_owned' | 'sold_out'
+}
+
 export interface AvailableActions {
   turn: number
   phase: GamePhase
-  canDraw: boolean
-  eventOptions: Choice[]
-  opportunityOptions: Choice[]
-  canSettle: boolean
+  eventOptions: { id: string; label: string; enabled: boolean }[]
+  offers: BuyPreview[]
+  sellable: { uid: string; cardId: string; proceeds: Money; enabled: boolean }[]
+  canMove: boolean
+  rerollCost: Money
+  canReroll: boolean
   loan: { canBorrow: boolean; maxBorrow: Money; step: Money }
-  repayableLoans: { loanId: string; name: string; maxRepay: Money }[]
-}
-
-// ---------------------------------------------------------------------------
-// Config (all designer-tunable numbers live in src/engine/config/)
-// ---------------------------------------------------------------------------
-
-export interface BankLoanConfig {
-  step: Money
-  monthlyRateBps: Bps
-  /** Bank loan limit = salary * this (integer multiple). */
-  maxPrincipalSalaryMultiple: number
-}
-
-export interface GameConfig {
-  version: string
-  maxTurns: number
-  winStreakRequired: number
-  bankLoan: BankLoanConfig
-  professions: Profession[]
-  eventCards: EventCard[]
-  opportunityCards: OpportunityCard[]
+  repayable: { loanId: string; kind: LoanKind; maxRepay: Money }[]
+  canEndTurn: boolean
 }

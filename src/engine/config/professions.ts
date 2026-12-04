@@ -1,39 +1,41 @@
-import { major } from '../money.ts'
-import type { Profession } from '../types.ts'
+import type { ProfessionDef } from '../types.ts'
 
-/**
- * Starting professions. PLACEHOLDER numbers, monthly, written in major units
- * via `major()` so a design table copies straight in.
- *
- * | id       | salary | living | cash  | starting loans            |
- * |----------|--------|--------|-------|---------------------------|
- * | teacher  | 3300   | 2000   | 1500  | student 12000 @ 50 bps    |
- * | engineer | 5000   | 3000   | 3000  | car 15000 @ 60 bps        |
- * | nurse    | 3800   | 2300   | 2000  | student 8000 @ 50 bps     |
- */
-export const PROFESSIONS: Profession[] = [
+/** docs/BALANCE.md §1. Integer 元, monthly. */
+export const PROFESSIONS: ProfessionDef[] = [
   {
-    id: 'teacher',
-    name: '教師',
-    salary: major(3300),
-    livingExpenses: major(2000),
-    startingCash: major(1500),
-    startingLoans: [{ name: '學貸', principal: major(12000), monthlyRateBps: 50 }],
+    id: 'nurse',
+    name: '護理師',
+    salary: 4000,
+    expenses: [
+      { id: 'rent', label: '房租', amount: 1000 },
+      { id: 'living', label: '生活', amount: 1400 },
+      { id: 'scooter_loan', label: '機車貸', amount: 200 },
+    ],
+    startingCash: 3000,
+    digitalCashflowPct: 100,
+  },
+  {
+    id: 'rider',
+    name: '外送騎士',
+    salary: 2600,
+    expenses: [
+      { id: 'rent', label: '房租', amount: 700 },
+      { id: 'living', label: '生活', amount: 1100 },
+    ],
+    startingCash: 1000,
+    digitalCashflowPct: 100,
   },
   {
     id: 'engineer',
     name: '工程師',
-    salary: major(5000),
-    livingExpenses: major(3000),
-    startingCash: major(3000),
-    startingLoans: [{ name: '車貸', principal: major(15000), monthlyRateBps: 60 }],
-  },
-  {
-    id: 'nurse',
-    name: '護理師',
-    salary: major(3800),
-    livingExpenses: major(2300),
-    startingCash: major(2000),
-    startingLoans: [{ name: '學貸', principal: major(8000), monthlyRateBps: 50 }],
+    salary: 5600,
+    expenses: [
+      { id: 'rent', label: '房租', amount: 1500 },
+      { id: 'living', label: '生活', amount: 1300 },
+      { id: 'student_loan', label: '學貸', amount: 600 },
+    ],
+    startingCash: 3000,
+    /** 「數位」卡現金流 +25 %（floor）. */
+    digitalCashflowPct: 125,
   },
 ]

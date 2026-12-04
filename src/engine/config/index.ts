@@ -1,62 +1,49 @@
 /**
- * Default game config. Every number here is PLACEHOLDER and owned by 設計 Agent.
- * To retune: edit the tables in this folder (money via `major()`), bump
- * CONFIG_VERSION, and re-run `npm test`.
+ * Default config = docs/BALANCE.md (Sprint 1). Designer owns every number;
+ * to retune, edit the tables in this folder and bump CONFIG_VERSION.
  */
 import type { GameConfig } from '../types.ts'
-import { EVENT_CARDS, OPPORTUNITY_CARDS } from './cards.ts'
-import { CONFIG_VERSION, MAX_TURNS, WIN_STREAK_REQUIRED } from './constants.ts'
-import { BANK_LOAN } from './loans.ts'
+import { CARDS } from './cards.ts'
+import { CONFIG_VERSION, CONSTANTS } from './constants.ts'
+import { EVENTS } from './events.ts'
 import { PROFESSIONS } from './professions.ts'
 
 export const DEFAULT_CONFIG: GameConfig = {
   version: CONFIG_VERSION,
-  maxTurns: MAX_TURNS,
-  winStreakRequired: WIN_STREAK_REQUIRED,
-  bankLoan: BANK_LOAN,
+  ...CONSTANTS,
   professions: PROFESSIONS,
-  eventCards: EVENT_CARDS,
-  opportunityCards: OPPORTUNITY_CARDS,
+  cards: CARDS,
+  events: EVENTS,
 }
 
 const isInt = (n: unknown): boolean => typeof n === 'number' && Number.isSafeInteger(n)
 
-/** Throws with a list of problems if the config is unusable. */
-export function validateConfig(config: GameConfig): void {
-  const problems: string[] = []
-  const req = (ok: boolean, msg: string) => { if (!ok) problems.push(msg) }
-  req(isInt(config.maxTurns) && config.maxTurns >= 1, 'maxTurns must be integer ≥ 1')
-  req(isInt(config.winStreakRequired) && config.winStreakRequired >= 1, 'winStreakRequired must be integer ≥ 1')
-  const b = config.bankLoan
-  req(isInt(b.step) && b.step > 0, 'bankLoan.step must be positive integer')
-  req(isInt(b.monthlyRateBps) && b.monthlyRateBps >= 0, 'bankLoan.monthlyRateBps must be integer ≥ 0')
-  req(isInt(b.maxPrincipalSalaryMultiple) && b.maxPrincipalSalaryMultiple >= 0, 'bankLoan.maxPrincipalSalaryMultiple must be integer ≥ 0')
-  req(config.professions.length > 0, 'need at least one profession')
-  for (const p of config.professions) {
-    for (const k of ['salary', 'livingExpenses', 'startingCash'] as const) req(isInt(p[k]), `profession ${p.id}.${k} must be integer`)
-    for (const l of p.startingLoans) req(isInt(l.principal) && isInt(l.monthlyRateBps), `profession ${p.id} loan must be integer`)
-  }
-  req(config.eventCards.length > 0 && config.opportunityCards.length > 0, 'need event and opportunity cards')
+/** Throws listing every problem when the config is unusable. */
+export function validateConfig(c: GameConfig): void {
+  const p: string[] = []
+  const req = (ok: boolean, msg: string) => { if (!ok) p.push(msg) }
+  for (const k of ['maxTurns', 'winStreakRequired', 'boardSlots', 'marketOffers', 'rerollBaseCost', 'rerollStepCost', 'assetLoanRateBp', 'sellBasePct', 'expenseFloorPct'] as const)
+    req(isInt(c[k]) && c[k] >= 0, `${k} must be a non-negative integer`)
+  req(c.maxTurns >= 1 && c.winStreakRequired >= 1 && c.boardSlots >= 1 && c.marketOffers >= 1, 'maxTurns/winStreakRequired/boardSlots/marketOffers ≥ 1')
+  for (const l of [c.personalLoan, c.emergencyLoan]) req(isInt(l.step) && l.step > 0 && isInt(l.rateBp), 'loan step/rate must be integers, step > 0')
   const ids = new Set<string>()
-  for (const c of [...config.eventCards, ...config.opportunityCards]) {
-    req(!ids.has(c.id), `duplicate card id ${c.id}`)
-    ids.add(c.id)
-    req(isInt(c.weight) && c.weight >= 1, `card ${c.id} weight must be integer ≥ 1`)
+  for (const card of c.cards) {
+    req(!ids.has(card.id), `duplicate card ${card.id}`)
+    ids.add(card.id)
+    req(isInt(card.price) && card.price > 0 && isInt(card.cashflow), `card ${card.id}: integer price/cashflow`)
+    req(isInt(card.downPaymentPct) && card.downPaymentPct > 0 && card.downPaymentPct <= 100, `card ${card.id}: downPaymentPct 1..100`)
   }
-  for (const c of config.eventCards) {
-    req(c.options.length > 0, `event ${c.id} needs ≥ 1 option`)
-    const optIds = new Set(c.options.map((o) => o.id))
-    req(optIds.size === c.options.length, `event ${c.id} has duplicate option ids`)
-    for (const o of c.options) for (const e of o.effects) req(isInt(e.amount), `event ${c.id}/${o.id} effect amount must be integer`)
+  for (const id of c.firstMonthMarket) req(ids.has(id), `firstMonthMarket: unknown card ${id}`)
+  req(c.firstMonthMarket.length === c.marketOffers, 'firstMonthMarket length must equal marketOffers')
+  for (const t of [1, 2, 3]) req(c.cards.some((x) => x.tier === t), `no tier ${t} cards`)
+  for (const tw of c.tierWeights) req(tw.weights.every(isInt) && tw.weights.some((w) => w > 0), 'tierWeights must be integers with a positive entry')
+  for (let turn = 1; turn <= c.maxTurns; turn++) req(c.tierWeights.some((t) => turn >= t.fromTurn && turn <= t.toTurn), `no tierWeights for turn ${turn}`)
+  for (const e of c.events) {
+    req(isInt(e.weight) && e.weight >= 1, `event ${e.id}: weight ≥ 1`)
+    if (e.type === 'choice') req((e.options?.length ?? 0) >= 2, `choice event ${e.id} needs ≥ 2 options`)
+    else req(!!e.effects, `event ${e.id} needs effects`)
+    for (const o of e.options ?? []) for (const fx of o.effects) if (fx.type === 'gainCard') req(ids.has(fx.cardId), `event ${e.id}: unknown card ${fx.cardId}`)
   }
-  for (const c of config.opportunityCards) {
-    if (c.offer.type === 'buyAsset') {
-      const a = c.offer.asset
-      req(isInt(a.price) && isInt(a.downPayment) && isInt(a.monthlyIncome) && isInt(a.mortgageRateBps), `asset ${a.id} numbers must be integers`)
-      req(a.downPayment > 0 && a.downPayment <= a.price, `asset ${a.id}: 0 < downPayment ≤ price`)
-    } else if (c.offer.type === 'buyer') {
-      req(isInt(c.offer.priceBps) && c.offer.priceBps > 0, `buyer ${c.id} priceBps must be positive integer`)
-    }
-  }
-  if (problems.length) throw new Error(`Invalid GameConfig:\n- ${problems.join('\n- ')}`)
+  req(c.professions.length > 0, 'need a profession')
+  if (p.length) throw new Error(`Invalid GameConfig:\n- ${p.join('\n- ')}`)
 }

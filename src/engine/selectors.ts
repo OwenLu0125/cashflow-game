@@ -1,190 +1,226 @@
 /**
- * Pure read-only selectors over GameState. The UI should use these instead of
- * re-deriving numbers. None of them need the config: rules and drawn cards are
- * snapshotted into the state.
+ * Pure selectors (and the shared rule formulas the engine also uses).
+ * The UI must use these for every number it shows (GAME_DESIGN §6:
+ * 「預覽由引擎 selector 計算，不在 UI 算」).
  */
-import { applyBpsFloor, loanInterest, sum } from './money.ts'
+import { DEFAULT_CONFIG } from './config/index.ts'
+import { ceilDiv, floorDiv, loanInterest, sum } from './money.ts'
 import type {
-  Asset,
   AvailableActions,
-  Choice,
+  BuyPreview,
+  CardTag,
   EventOption,
-  FinancialStatement,
+  GameConfig,
   GameState,
-  Loan,
   Money,
+  OpportunityCardDef,
+  OwnedAsset,
+  PassiveBreakdown,
+  Permille,
+  SettlementPreview,
 } from './types.ts'
 
-export const passiveIncome = (s: GameState): Money => sum(s.assets.map((a) => a.monthlyIncome))
+export function cardDef(id: string, c: GameConfig = DEFAULT_CONFIG): OpportunityCardDef {
+  const def = c.cards.find((x) => x.id === id)
+  if (!def) throw new Error(`Unknown card ${id}`)
+  return def
+}
 
-export const totalIncome = (s: GameState): Money => s.salary + passiveIncome(s)
-
-export const loanPayments = (s: GameState): Money =>
-  sum(s.loans.map((l) => loanInterest(l.principal, l.monthlyRateBps)))
-
-export const totalExpenses = (s: GameState): Money => s.livingExpenses + loanPayments(s)
-
-/** Net cash change per turn (= per month). */
-export const cashflowPerTurn = (s: GameState): Money => totalIncome(s) - totalExpenses(s)
-
-export const assetsValue = (s: GameState): Money => sum(s.assets.map((a) => a.purchasePrice))
-
-export const liabilities = (s: GameState): Money => sum(s.loans.map((l) => l.principal))
-
-/** Book net worth: cash + assets at purchase price − all loan principal. */
-export const netWorth = (s: GameState): Money => s.cash + assetsValue(s) - liabilities(s)
+export const isGameOver = (s: GameState): boolean => s.status.kind !== 'playing'
 
 export const winStreak = (s: GameState): number => s.winStreak
 
-/** passive >= total expenses right now (what the next settlement will test, absent changes). */
-export const isWinConditionMet = (s: GameState): boolean => passiveIncome(s) >= totalExpenses(s)
-
-export const bankLoan = (s: GameState): Loan | undefined => s.loans.find((l) => l.kind === 'bank')
-
-export const bankDebt = (s: GameState): Money => bankLoan(s)?.principal ?? 0
-
-/** Largest amount (multiple of the step) the bank will still lend. */
-export function maxBorrow(s: GameState): Money {
-  const remaining = Math.max(0, s.rules.bankLoanLimit - bankDebt(s))
-  return Math.floor(remaining / s.rules.bankLoanStep) * s.rules.bankLoanStep
+export function countTag(s: GameState, tag: CardTag, c: GameConfig = DEFAULT_CONFIG): number {
+  return s.board.filter((a) => cardDef(a.cardId, c).tag === tag).length
 }
 
-/** Can the player borrow `amount` (default: one step) right now? */
-export function canBorrow(s: GameState, amount: Money = s.rules.bankLoanStep): boolean {
-  return (
-    s.status.kind === 'playing' &&
-    amount > 0 &&
-    amount % s.rules.bankLoanStep === 0 &&
-    bankDebt(s) + amount <= s.rules.bankLoanLimit
-  )
+/**
+ * GAME_DESIGN §2 steps 1–3, board left → right:
+ *   card_cf = floor(face × cycle‰ / 1000) + synergy; digital: floor(card_cf × pct / 100)
+ *   base += card_cf; mult += multAdd; mult = floor(mult × multTimes / 1000)
+ *   passive = floor(base × mult / 1000)
+ */
+export function passiveBreakdown(s: GameState, c: GameConfig = DEFAULT_CONFIG): PassiveBreakdown {
+  let base = 0
+  let mult: Permille = 1000
+  const cards: PassiveBreakdown['cards'] = []
+  for (const a of s.board) {
+    const def = cardDef(a.cardId, c)
+    const factor = def.cycleCashflow?.[s.cycle.current]
+    let cf = factor === undefined ? def.cashflow : floorDiv(def.cashflow * factor, 1000)
+    if (def.synergy) cf += def.synergy.amount * (countTag(s, def.synergy.tag, c) - (def.tag === def.synergy.tag ? 1 : 0))
+    if (def.tag === 'digital') cf = floorDiv(cf * s.profession.digitalCashflowPct, 100)
+    base += cf
+    if (def.multAdd) mult += def.multAdd
+    if (def.multTimes) mult = floorDiv(mult * def.multTimes, 1000)
+    cards.push({ uid: a.uid, cardId: a.cardId, cashflow: cf })
+  }
+  return { cards, base, mult, passive: floorDiv(base * mult, 1000) }
 }
 
-export function financialStatement(s: GameState): FinancialStatement {
-  const passive = passiveIncome(s)
-  const payments = loanPayments(s)
-  const income = s.salary + passive
-  const expenses = s.livingExpenses + payments
+export const passiveIncome = (s: GameState, c: GameConfig = DEFAULT_CONFIG): Money => passiveBreakdown(s, c).passive
+
+/** D-005: passive income under the 'stable' cycle (no boom/recession modifiers). Used for the win check. */
+export const baselinePassiveIncome = (s: GameState, c: GameConfig = DEFAULT_CONFIG): Money =>
+  passiveBreakdown({ ...s, cycle: { ...s.cycle, current: 'stable' } }, c).passive
+
+/** Fixed lines + permanent event changes − frugal reductions, floored at 60 % of start. */
+export function expenses(s: GameState, c: GameConfig = DEFAULT_CONFIG): Money {
+  const reductions = sum(s.board.map((a) => cardDef(a.cardId, c).expenseReduction ?? 0))
+  const raw = sum(s.expenseItems.map((e) => e.amount)) + s.expenseDelta - reductions
+  return Math.max(s.expenseFloor, raw)
+}
+
+export const interest = (s: GameState): Money => sum(s.loans.map((l) => loanInterest(l.principal, l.rateBp)))
+
+/** 總支出 = 支出 + 利息 (used for the win check). */
+export const totalExpense = (s: GameState, c: GameConfig = DEFAULT_CONFIG): Money => expenses(s, c) + interest(s)
+
+export const totalDebt = (s: GameState): Money => sum(s.loans.map((l) => l.principal))
+
+export function creditLimit(s: GameState, c: GameConfig = DEFAULT_CONFIG): Money {
+  return c.creditLimit.salaryMultiple * s.salary + c.creditLimit.passiveMultiple * s.lastSettledPassive
+}
+
+export const availableCredit = (s: GameState, c: GameConfig = DEFAULT_CONFIG): Money =>
+  Math.max(0, creditLimit(s, c) - totalDebt(s))
+
+/** Largest personal loan (multiple of the step) available now. */
+export function maxBorrow(s: GameState, c: GameConfig = DEFAULT_CONFIG): Money {
+  return floorDiv(availableCredit(s, c), c.personalLoan.step) * c.personalLoan.step
+}
+
+export function canBorrow(s: GameState, amount: Money = DEFAULT_CONFIG.personalLoan.step, c: GameConfig = DEFAULT_CONFIG): boolean {
+  return s.phase === 'action' && amount > 0 && amount % c.personalLoan.step === 0 && amount <= availableCredit(s, c)
+}
+
+// --- prices -----------------------------------------------------------------
+
+export function buyPricing(s: GameState, def: OpportunityCardDef, c: GameConfig = DEFAULT_CONFIG) {
+  const pct = def.ignoresCycle ? 100 : c.cycles[s.cycle.current].buyPct
+  const purchasePrice = ceilDiv(def.price * pct, 100)
+  const downPayment = ceilDiv(def.price * pct * def.downPaymentPct, 10_000)
+  return { purchasePrice, downPayment, loan: Math.max(0, purchasePrice - downPayment) }
+}
+
+/** Gross sale price: floor(list × 90 % × cycle sell %). */
+export function salePrice(s: GameState, asset: OwnedAsset, c: GameConfig = DEFAULT_CONFIG): Money {
+  const def = cardDef(asset.cardId, c)
+  const pct = def.ignoresCycle ? 100 : c.cycles[s.cycle.current].sellPct
+  return floorDiv(def.price * c.sellBasePct * pct, 10_000)
+}
+
+/** Cash received on sale after repaying the asset loan (can be negative). */
+export function saleProceeds(s: GameState, asset: OwnedAsset, c: GameConfig = DEFAULT_CONFIG): Money {
+  const loan = s.loans.find((l) => l.id === asset.loanId)?.principal ?? 0
+  return salePrice(s, asset, c) - loan
+}
+
+/** Liquidation net worth: cash + Σ sale price (current cycle) − all debt. */
+export function netWorth(s: GameState, c: GameConfig = DEFAULT_CONFIG): Money {
+  return s.cash + sum(s.board.map((a) => salePrice(s, a, c))) - totalDebt(s)
+}
+
+/** Win-check progress: baseline passive / totalExpense in ‰, capped at 1000 (D-005). */
+export function escapeProgress(s: GameState, c: GameConfig = DEFAULT_CONFIG): Permille {
+  const total = totalExpense(s, c)
+  if (total <= 0) return 1000
+  return Math.min(1000, floorDiv(baselinePassiveIncome(s, c) * 1000, total))
+}
+
+/** Would the win condition hold if the month settled now? */
+export const isWinConditionMet = (s: GameState, c: GameConfig = DEFAULT_CONFIG): boolean =>
+  baselinePassiveIncome(s, c) >= totalExpense(s, c)
+
+export function previewSettlement(s: GameState, c: GameConfig = DEFAULT_CONFIG): SettlementPreview {
+  const passive = passiveIncome(s, c)
+  const baselinePassive = baselinePassiveIncome(s, c)
+  const exp = expenses(s, c)
+  const int = interest(s)
+  const eventCash = s.event?.cash ?? 0
+  const net = s.salary + passive - exp - int + eventCash
   return {
-    salary: s.salary,
-    passiveIncome: passive,
-    totalIncome: income,
-    livingExpenses: s.livingExpenses,
-    loanPayments: payments,
-    totalExpenses: expenses,
-    monthlyCashflow: income - expenses,
-    cash: s.cash,
-    assetsValue: assetsValue(s),
-    liabilities: liabilities(s),
-    netWorth: netWorth(s),
+    salary: s.salary, passive, baselinePassive, expenses: exp, interest: int, totalExpense: exp + int,
+    eventCash, netCashflow: net, cashAfter: s.cash + net, winConditionMet: baselinePassive >= exp + int,
   }
 }
 
-// ---------------------------------------------------------------------------
-// Choices for the current hand (shared by UI and engine validation)
-// ---------------------------------------------------------------------------
-
-/** Extra monthly bank interest if `extra` is added to the bank loan. */
-function bankInterestIncrease(s: GameState, extra: Money): Money {
-  const before = bankDebt(s)
-  return loanInterest(before + extra, s.rules.bankLoanRateBps) - loanInterest(before, s.rules.bankLoanRateBps)
-}
-
-export function eventChoice(s: GameState, option: EventOption): Choice {
-  let cash = 0
-  let expense = 0
-  let salary = 0
-  let borrow = 0
-  for (const e of option.effects) {
-    if (e.type === 'cash') cash += e.amount
-    else if (e.type === 'expenseChange') expense += e.amount
-    else if (e.type === 'salaryChange') salary += e.amount
-    else borrow += e.amount
+export function previewBuy(s: GameState, offerIndex: number, c: GameConfig = DEFAULT_CONFIG): BuyPreview | null {
+  if (offerIndex < 0 || offerIndex >= s.market.offers.length) return null
+  const cardId = s.market.offers[offerIndex]
+  const passiveBefore = passiveIncome(s, c)
+  const totalExpenseBefore = totalExpense(s, c)
+  const progressBefore = escapeProgress(s, c)
+  if (cardId === null) {
+    return {
+      offerIndex, cardId: '', purchasePrice: 0, downPayment: 0, loan: 0, passiveBefore, passiveAfter: passiveBefore,
+      totalExpenseBefore, totalExpenseAfter: totalExpenseBefore, progressBefore, progressAfter: progressBefore,
+      enabled: false, disabledReason: 'sold_out',
+    }
   }
-  const loanOk = borrow === 0 || canBorrow(s, borrow)
+  const def = cardDef(cardId, c)
+  const { purchasePrice, downPayment, loan } = buyPricing(s, def, c)
+  const hypo: GameState = {
+    ...s,
+    board: [...s.board, { uid: '__preview', cardId, boughtTurn: s.turn, purchasePrice, loanId: loan > 0 ? '__previewLoan' : null }],
+    loans: loan > 0 ? [...s.loans, { id: '__previewLoan', kind: 'asset', principal: loan, rateBp: c.assetLoanRateBp, assetUid: '__preview' }] : s.loans,
+  }
+  let disabledReason: BuyPreview['disabledReason']
+  if (s.board.length >= s.boardSlots) disabledReason = 'board_full'
+  else if (def.unique && s.board.some((a) => a.cardId === cardId)) disabledReason = 'unique_owned'
+  else if (s.cash < downPayment) disabledReason = 'insufficient_cash'
+  else if (loan > availableCredit(s, c)) disabledReason = 'credit_limit'
   return {
-    id: option.id,
-    label: option.label,
-    enabled: loanOk,
-    ...(loanOk ? {} : { disabledReason: 'loan_limit' as const }),
-    cashDelta: cash + borrow,
-    passiveIncomeDelta: 0,
-    salaryDelta: salary,
-    expenseDelta: expense + (borrow > 0 ? bankInterestIncrease(s, borrow) : 0),
+    offerIndex, cardId, purchasePrice, downPayment, loan,
+    passiveBefore, passiveAfter: passiveIncome(hypo, c),
+    totalExpenseBefore, totalExpenseAfter: totalExpense(hypo, c),
+    progressBefore, progressAfter: escapeProgress(hypo, c),
+    enabled: s.phase === 'action' && disabledReason === undefined,
+    ...(disabledReason ? { disabledReason } : {}),
   }
 }
 
-/** Sale proceeds for an asset under a buyer offer: floor(price × bps) − mortgage. */
-export function saleProceeds(s: GameState, asset: Asset, priceBps: number): Money {
-  const mortgage = s.loans.find((l) => l.id === asset.loanId)?.principal ?? 0
-  return applyBpsFloor(asset.purchasePrice, priceBps) - mortgage
+export function rerollCost(s: GameState, c: GameConfig = DEFAULT_CONFIG): Money {
+  return c.rerollBaseCost + c.rerollStepCost * s.market.rerollsThisTurn
 }
 
-const PASS: Omit<Choice, 'label'> = {
-  id: 'pass', enabled: true, cashDelta: 0, passiveIncomeDelta: 0, salaryDelta: 0, expenseDelta: 0,
+export function eventOptionEnabled(s: GameState, o: EventOption): boolean {
+  return o.effects.every((fx) => {
+    if (fx.type === 'gainCard') return s.board.length < s.boardSlots
+    if (fx.type === 'gamble') return s.cash >= fx.cost
+    return true
+  })
 }
 
-export function opportunityChoices(s: GameState): Choice[] {
-  const card = s.hand.opportunity
-  if (!card) return []
-  const offer = card.offer
-  if (offer.type === 'none') return [{ ...PASS, label: '跳過' }]
-  if (offer.type === 'buyAsset') {
-    const a = offer.asset
-    const affordable = s.cash >= a.downPayment
-    const mortgage = a.price - a.downPayment
-    return [
-      {
-        id: 'buy',
-        label: `買入 ${a.name}`,
-        enabled: affordable,
-        ...(affordable ? {} : { disabledReason: 'insufficient_cash' as const }),
-        cashDelta: -a.downPayment,
-        passiveIncomeDelta: a.monthlyIncome,
-        salaryDelta: 0,
-        expenseDelta: loanInterest(mortgage, a.mortgageRateBps),
-      },
-      { ...PASS, label: '不買' },
-    ]
-  }
-  const sells: Choice[] = s.assets
-    .filter((a) => a.kind === offer.assetKind)
-    .map((a) => {
-      const mortgage = s.loans.find((l) => l.id === a.loanId)
-      return {
-        id: `sell:${a.id}`,
-        label: `賣出 ${a.name}`,
-        enabled: true,
-        cashDelta: saleProceeds(s, a, offer.priceBps),
-        passiveIncomeDelta: -a.monthlyIncome,
-        salaryDelta: 0,
-        expenseDelta: mortgage ? -loanInterest(mortgage.principal, mortgage.monthlyRateBps) : 0,
-      }
-    })
-  return [...sells, { ...PASS, label: '不賣' }]
-}
-
-export function eventChoices(s: GameState): Choice[] {
-  return s.hand.event ? s.hand.event.options.map((o) => eventChoice(s, o)) : []
-}
-
-/** Everything the UI may do right now. */
-export function availableActions(s: GameState): AvailableActions {
-  const playing = s.status.kind === 'playing'
-  const loanPhase = playing && (s.phase === 'draw' || s.phase === 'choose')
-  const max = loanPhase ? maxBorrow(s) : 0
+export function availableActions(s: GameState, c: GameConfig = DEFAULT_CONFIG): AvailableActions {
+  const action = s.phase === 'action' && s.status.kind === 'playing'
+  const evDef = s.event ? c.events.find((e) => e.id === s.event!.eventId) : undefined
+  const cost = rerollCost(s, c)
+  const max = action ? maxBorrow(s, c) : 0
   return {
     turn: s.turn,
     phase: s.phase,
-    canDraw: playing && s.phase === 'draw',
-    eventOptions: playing && s.phase === 'choose' ? eventChoices(s) : [],
-    opportunityOptions: playing && s.phase === 'choose' ? opportunityChoices(s) : [],
-    canSettle: playing && s.phase === 'settle',
-    loan: { canBorrow: max >= s.rules.bankLoanStep, maxBorrow: max, step: s.rules.bankLoanStep },
-    repayableLoans: loanPhase
+    eventOptions:
+      s.phase === 'event' && evDef?.options
+        ? evDef.options.map((o) => ({ id: o.id, label: o.label, enabled: eventOptionEnabled(s, o) }))
+        : [],
+    offers: action ? s.market.offers.map((_, i) => previewBuy(s, i, c)!) : [],
+    sellable: action
+      ? s.board.map((a) => {
+          const proceeds = saleProceeds(s, a, c)
+          return { uid: a.uid, cardId: a.cardId, proceeds, enabled: a.boughtTurn < s.turn && s.cash + proceeds >= 0 }
+        })
+      : [],
+    canMove: action && s.board.length > 1,
+    rerollCost: cost,
+    canReroll: action && s.cash >= cost,
+    loan: { canBorrow: max >= c.personalLoan.step, maxBorrow: max, step: c.personalLoan.step },
+    repayable: action
       ? s.loans
-          .filter((l) => l.kind !== 'mortgage' && l.principal > 0)
-          .map((l) => ({ loanId: l.id, name: l.name, maxRepay: Math.min(l.principal, Math.max(0, s.cash)) }))
+          .filter((l) => l.kind !== 'asset')
+          .map((l) => ({ loanId: l.id, kind: l.kind, maxRepay: Math.min(l.principal, Math.max(0, s.cash)) }))
           .filter((l) => l.maxRepay > 0)
       : [],
+    canEndTurn: action,
   }
 }
