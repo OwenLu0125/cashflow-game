@@ -37,7 +37,8 @@ function ensureValid(c: GameConfig): void {
   if (!validated.has(c)) { validateConfig(c); validated.add(c) }
 }
 
-export function newGame(seed: number | string, options: NewGameOptions = {}): GameState {
+/** Canonical constructor. Month 1 is already started (phase 'action'). */
+export function createGame(seed: number | string, options: NewGameOptions = {}): GameState {
   const c = options.config ?? DEFAULT_CONFIG
   ensureValid(c)
   const prof = options.professionId === undefined ? c.professions[0] : c.professions.find((p) => p.id === options.professionId)
@@ -77,6 +78,9 @@ export function newGame(seed: number | string, options: NewGameOptions = {}): Ga
   startMonth(d, c)
   return d
 }
+
+/** Alias of createGame (kept stable for existing callers). */
+export const newGame = createGame
 
 // --- month start -------------------------------------------------------------
 

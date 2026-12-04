@@ -4,7 +4,7 @@
  * ROUNDING RULES (from GAME_DESIGN §2/§3, all tested):
  *  - Interest:        ceil(principal × bp / 10000)           (player pays the fraction)
  *  - Down payment:    ceil(price × buyPct × downPct / 10000) (player pays the fraction)
- *  - Purchase price:  ceil(price × buyPct / 100)
+ *  - Purchase price:  floor(price × buyPct / 100)  (GAME_DESIGN §3, D-005)
  *  - Sale price:      floor(price × sellBasePct × sellPct / 10000) (player loses the fraction)
  *  - Passive income:  floor(base × mult / 1000); per-card factors floor.
  * Every rounding goes against the player, so no rounding loop can mint money.

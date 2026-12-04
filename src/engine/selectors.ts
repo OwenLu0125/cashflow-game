@@ -98,7 +98,7 @@ export function canBorrow(s: GameState, amount: Money = DEFAULT_CONFIG.personalL
 
 export function buyPricing(s: GameState, def: OpportunityCardDef, c: GameConfig = DEFAULT_CONFIG) {
   const pct = def.ignoresCycle ? 100 : c.cycles[s.cycle.current].buyPct
-  const purchasePrice = ceilDiv(def.price * pct, 100)
+  const purchasePrice = floorDiv(def.price * pct, 100) // D-005: 景氣成交價 = floor
   const downPayment = ceilDiv(def.price * pct * def.downPaymentPct, 10_000)
   return { purchasePrice, downPayment, loan: Math.max(0, purchasePrice - downPayment) }
 }

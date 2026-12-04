@@ -1,6 +1,6 @@
 /** Public entry for the Cashflow Quest engine. UI imports only from here. */
 export type * from './types.ts'
-export { newGame, dispatch, step, createGameStore, SCHEMA_VERSION } from './engine.ts'
+export { createGame, newGame, dispatch, step, createGameStore, SCHEMA_VERSION } from './engine.ts'
 export type { GameStore, NewGameOptions } from './engine.ts'
 export {
   passiveBreakdown, passiveIncome, baselinePassiveIncome, expenses, interest, totalExpense,
