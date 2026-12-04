@@ -1,5 +1,14 @@
-/**
- * 遊戲引擎公開入口。
- * 之後將匯出 createGame、step 與 seeded RNG；目前僅再匯出契約型別。
- */
-export type { GameAction, GamePhase, GameState } from './types.ts'
+/** Public entry for the Cashflow Quest engine. UI imports only from here. */
+export type * from './types.ts'
+export { createGame, newGame, dispatch, step, createGameStore, SCHEMA_VERSION } from './engine.ts'
+export type { GameStore, NewGameOptions } from './engine.ts'
+export {
+  passiveBreakdown, passiveIncome, baselinePassiveIncome, expenses, interest, totalExpense,
+  totalDebt, creditLimit, availableCredit, maxBorrow, canBorrow, buyPricing, salePrice,
+  saleProceeds, netWorth, escapeProgress, isWinConditionMet, previewSettlement, previewBuy,
+  rerollCost, availableActions, winStreak, isGameOver, cardDef,
+} from './selectors.ts'
+export { DEFAULT_CONFIG, validateConfig } from './config/index.ts'
+export { loanInterest, formatMoney } from './money.ts'
+export { seedToRngState, nextUint32, nextInt } from './rng.ts'
+export { newGameFixture, midGameFixture, oneTurnBeforeWinFixture } from './fixtures.ts'

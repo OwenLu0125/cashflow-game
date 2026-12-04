@@ -1,0 +1,48 @@
+# src/engine — Cashflow Quest engine (Sprint 1)
+
+Pure TypeScript. No React / DOM / browser APIs. Rules: `docs/GAME_DESIGN.md`; numbers: `docs/BALANCE.md`, copied into `config/`.
+Import everything from `src/engine/index.ts`. **These names are a stable public API** (QA tests in `tests/qa/` use them).
+
+## Units
+- `Money` = integer 元 (the game's smallest unit). Never fractional.
+- Rates in integer bp (1/10000); multipliers in ‰ (1000 = ×1.000); percentages are named `...Pct`.
+- One turn = one month; `maxTurns` = 24 (config).
+
+## Lifecycle
+```ts
+createGame(seed: number | string, options?: { professionId?: 'nurse' | 'rider' | 'engineer'; config?: GameConfig }): GameState
+newGame = createGame                     // alias
+dispatch(state, action, config?): { state: GameState; error?: { code: EngineErrorCode; message: string } }
+step(state, action, config?): GameState  // same ref when rejected
+createGameStore(seed, options?): { getState(); dispatch(action); subscribe(listener) => unsubscribe }
+```
+`dispatch` never mutates its input. On error the returned `state` is the exact input object.
+
+## State machine
+- `phase`: `'event'` (a choice event must be answered) → `'action'` (free actions) → `END_TURN` settles → next month starts automatically. `'ended'` after the game is over.
+- `status`: `{ kind: 'playing' }` | `{ kind: 'won', turn }` | `{ kind: 'lost', turn, reason: 'timeout' | 'bankrupt' }`.
+- Settlement (GAME_DESIGN §2): passive income from the board left → right (`+x` adds to mult, `×y` applies `floor(mult×y/1000)` immediately, then `floor(base×mult/1000)`); interest `ceil`; cash < 0 → emergency loans in 1,000 steps or bankrupt; win check uses **baseline** passive (all cycle factors 100 %, D-005) ≥ total expense for 2 consecutive turns; then timeout at month 24.
+
+## Actions (`GameAction`; every action has `turn`, optional `requestId`)
+| type | payload | phase |
+| --- | --- | --- |
+| `RESOLVE_EVENT` | `optionId` | event |
+| `BUY_OFFER` | `offerIndex` | action |
+| `SELL_ASSET` | `uid` (not in the month of purchase) | action |
+| `MOVE_ASSET` | `uid`, `toIndex` | action |
+| `TAKE_LOAN` | `amount` (multiple of 1,000, ≤ credit) | action |
+| `REPAY_LOAN` | `loanId`, `amount` (multiple of 1,000 or full) | action |
+| `REROLL_MARKET` | — | action |
+| `END_TURN` | — | action |
+
+Idempotency: an action for another turn → `WRONG_TURN`; wrong step → `WRONG_PHASE`; a bought offer slot is `null`; a repeated `requestId` in the same turn → `DUPLICATE_REQUEST`. A repeated `END_TURN` can never settle twice.
+
+## Selectors (all pure; `config` defaults to `DEFAULT_CONFIG`)
+`passiveBreakdown, passiveIncome, baselinePassiveIncome, expenses, interest, totalExpense, totalDebt, creditLimit, availableCredit, maxBorrow, canBorrow, buyPricing, salePrice, saleProceeds, netWorth, escapeProgress, isWinConditionMet, previewSettlement, previewBuy, rerollCost, availableActions, winStreak, isGameOver, cardDef`.
+The UI must show numbers from these (GAME_DESIGN §6), not compute its own.
+
+## Fixtures
+`newGameFixture` (nurse, month 1), `midGameFixture` (nurse, month 11), `oneTurnBeforeWinFixture` (winStreak 1; `END_TURN` wins). Deep-frozen; `structuredClone` before mutating.
+
+## Tests
+`npm test` (Vitest, `src/engine/__tests__`).
