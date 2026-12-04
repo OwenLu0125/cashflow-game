@@ -85,8 +85,8 @@ P2／P3 不單獨阻擋正式驗收，但須在本報告中可見。
 
 | ID | 嚴重程度 | 範圍 | 標題 | 負責 Agent | 狀態 | 重新驗證結果＋日期 |
 |----|----------|------|------|------------|------|--------------------|
-| CQ-001 | P2 | 規格 | 勝負條件文件與 D-004 不一致 | 設計 | Open | — |
-| CQ-002 | P2 | 引擎／UI 契約 | `availableActions().repayable[].maxRepay` 不是引擎接受的還款額 | 引擎 | Open | — |
+| CQ-001 | P2 | 規格 | 勝負條件文件與 D-004 不一致 | 設計 | Verified | 2026-12-05 `d0cc0aa` |
+| CQ-002 | P2 | 引擎／UI 契約 | `availableActions().repayable[].maxRepay` 不是引擎接受的還款額 | 引擎 | Verified | 2026-12-05 `d0cc0aa`（PR #8） |
 | CQ-003 | P2 | 平衡 | 合理玩法勝率遠高於 B-2（40–55%）；B-6 勝利月份過早 | 設計（數值）／引擎（設定） | Open | — |
 | CQ-004 | P2 | 平衡 | 隨機玩法 rider 勝率 19.3% 違反 B-4（< 15%） | 設計 | Open | — |
 | CQ-005 | P2 | 平衡／規則 | 一般玩法下破產結局幾乎不可達 | 設計 | Open | — |
@@ -104,8 +104,8 @@ P2／P3 不單獨阻擋正式驗收，但須在本報告中可見。
 - 實際結果：D-004 已凍結為「≥ 且連續 2 回合」。`GAME_DESIGN.md`、`PLAN.md` 與 `types.ts` 註解仍寫「被動收入 > 支出」，且未提及連續兩回合或回合上限失敗。若引擎／前端依過時文字實作，將發生 P1 級勝負判定錯誤。
 - 證據：`docs/DECISIONS.md`（D-004）、`docs/GAME_DESIGN.md`、`PLAN.md`、`src/engine/types.ts`（`main` @ `8a42c4d`）
 - 負責 Agent：設計（`GAME_DESIGN.md` 為其檔案；`PLAN.md` 與契約註解需製作人／引擎一併修正）
-- 狀態：Open
-- 重新驗證結果＋日期：—
+- 狀態：Verified（已修復並重驗）
+- 重新驗證結果＋日期：2026-12-05 @ `d0cc0aa`：`PLAN.md`（e99fc67）L5／L7、`GAME_DESIGN.md`（PR #3／#4）L22、L67–68、`src/engine/types.ts`（PR #5）L43 均為「基準被動收入 ≥ 總支出且連續 2 回合」，與 D-004／D-005 一致；QA oracle 的勝負判定測試（含相等邊界與連續中斷重置）對引擎通過。殘留的 `timeout` phase 文字（GAME_DESIGN L130／L144）另列 CQ-007。
 
 在設計與契約文字對齊 D-004 之前，QA 一律以 **D-004** 作為驗收準據，不自行發明規則。
 
@@ -117,12 +117,13 @@ P2／P3 不單獨阻擋正式驗收，但須在本報告中可見。
   1. 以 `tests/qa/qa-harness.ts` 的 `playRandomGame(E, 6004, { stopAtTurn: 7, maxActionsPerMonth: 5 })` 取得第 7 月行動階段狀態：現金 3,720，貸款 `L1`（personal，本金 4,000）。
   2. 呼叫 `availableActions(state).repayable`，得 `[{ loanId: 'L1', maxRepay: 3720 }]`。
   3. `dispatch(state, { type: 'REPAY_LOAN', turn: 7, loanId: 'L1', amount: 3720 })`。
-  - 自動化：`tests/qa/invariants.test.ts`「CQ-002：repayable.maxRepay 必須是引擎實際接受的還款額」（目前為 `it.fails`）。
+  - 自動化：`tests/qa/invariants.test.ts`「CQ-002：repayable.maxRepay 必須是引擎實際接受的還款額」（修復後已改為一般 `it`）。
 - 預期結果：`maxRepay` 是可實際執行的最大額（1,000 的倍數，或能全額還清時的本金）：此例應為 3,000。
 - 實際結果：`maxRepay = min(本金, 現金) = 3,720`；dispatch 回 `INVALID_ACTION: Repay a multiple of 1000 or the full principal`。
 - 證據：`tests/qa/invariants.test.ts`（`it.fails` 測試，移除 `.fails` 即可重現失敗訊息）；規則出處 `docs/GAME_DESIGN.md` 貸款段（1,000 倍數）。
 - 負責 Agent：引擎
-- 狀態：Open
+- 狀態：Verified（已修復並重驗）
+- 重新驗證結果＋日期：2026-12-05，PR #8（6be1909，合併為 `d0cc0aa`）：QA 在獨立 worktree 執行 `npm run test:all` 通過（引擎 21／QA 153 通過、4 預期失敗）；本測試由 `it.fails` 改為 `it`，斷言與 seed 範圍未放寬；seed 6004 第 7 月的 `maxRepay` 現為可被 dispatch 接受的合法額。
 - 重新驗證結果＋日期：—
 
 ### CQ-003 — 合理玩法勝率遠高於 B-2 目標；B-6 勝利月份過早
