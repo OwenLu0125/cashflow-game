@@ -1,7 +1,7 @@
 /**
  * oracle.ts 自我驗證：以 GAME_DESIGN / BALANCE 速查表的數字「手算」的期望值，
  * 證明參考實作本身正確，之後才能拿它去檢驗引擎。
- * 每個期望值旁以註解寫出手算過程。行號為 `main` @ 6bec0fe。
+ * 每個期望值旁以註解寫出手算過程。數值版本：BALANCE「Sprint 1 重新平衡」（D-006，PR #10）；所有期望值皆由 BALANCE／GAME_DESIGN 手算。
  */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
@@ -92,7 +92,7 @@ describe('oracle：頭期、成交價、資產貸款（GD L78）', () => {
     expect(assetLoanPrincipal(card('M1'), 'boom')).toBe(0)
     for (const cy of ['stable', 'boom', 'recession'] as Cycle[]) {
       expect(downPayment(card('M5'), cy)).toBe(5000)
-      expect(sellPrice(card('M5'), cy)).toBe(4500) // 5000×90%
+      expect(sellPrice(card('M5'), cy)).toBe(3750) // 5000×75%（A10：景氣係數視為 100%，折價仍 75%）
     }
   })
 
@@ -108,20 +108,20 @@ describe('oracle：頭期、成交價、資產貸款（GD L78）', () => {
 
 describe('oracle：賣出（GD L79）', () => {
   it('停車位 H3 售價：平穩 / 繁榮 / 衰退', () => {
-    expect(sellPrice(card('H3'), 'stable')).toBe(3600) // 4000×90%
-    expect(sellPrice(card('H3'), 'boom')).toBe(3960) // 4000×90%×110%
-    expect(sellPrice(card('H3'), 'recession')).toBe(2880) // 4000×90%×80%
+    expect(sellPrice(card('H3'), 'stable')).toBe(3000) // 4000×75%
+    expect(sellPrice(card('H3'), 'boom')).toBe(3300) // 4000×75%×110%
+    expect(sellPrice(card('H3'), 'recession')).toBe(2400) // 4000×75%×80%
   })
 
   it('售價無條件捨去', () => {
     const odd: CardSpec = { id: 'X', tag: 'property', tier: 1, price: 1001, downPct: 100, cashflow: 0 }
-    expect(sellPrice(odd, 'stable')).toBe(900) // 900.9 → 900
+    expect(sellPrice(odd, 'stable')).toBe(750) // 1001×75% = 750.75 → 750
   })
 
   it('賣出餘額 = 售價 − 資產貸款；衰退賣出 H3 會是負餘額', () => {
     // 平穩買入貸款 3000
-    expect(saleProceeds(card('H3'), 'stable', 3000)).toBe(600) // 3600−3000
-    expect(saleProceeds(card('H3'), 'recession', 3000)).toBe(-120) // 2880−3000
+    expect(saleProceeds(card('H3'), 'stable', 3000)).toBe(0) // 3000−3000
+    expect(saleProceeds(card('H3'), 'recession', 3000)).toBe(-600) // 2400−3000
   })
 
   it('購入當月不可賣；餘額為負時現金須足夠', () => {
@@ -142,7 +142,7 @@ describe('oracle：賣出（GD L79）', () => {
         expect(after - before, `${cd.id}@${cy}`).toBeLessThan(0)
       }
     }
-    // 手算：H3 平穩 −1000 + 3600 − 3000 = −400；繁榮 −1100+3960−3300 = −440；衰退 −850+2880−2550 = −520
+    // 手算：H3 平穩 −1000 + 3000 − 3000 = −1000；繁榮 −1100+3300−3300 = −1100；衰退 −850+2400−2550 = −1000
     const nw = (cy: Cycle): number =>
       liquidationNetWorth({
         cash: -downPayment(card('H3'), cy),
@@ -150,9 +150,9 @@ describe('oracle：賣出（GD L79）', () => {
         cycle: cy,
         totalDebt: assetLoanPrincipal(card('H3'), cy),
       })
-    expect(nw('stable')).toBe(-400)
-    expect(nw('boom')).toBe(-440)
-    expect(nw('recession')).toBe(-520)
+    expect(nw('stable')).toBe(-1000)
+    expect(nw('boom')).toBe(-1100)
+    expect(nw('recession')).toBe(-1000)
   })
 
   it('重抽費用 200、400、600…（BAL L40）', () => {
@@ -168,6 +168,9 @@ describe('oracle：利息與信用額度（GD L44、L47、§2 步驟 4）', () =
     expect(loanInterest(3300, 50)).toBe(17) // 16.5 → 17
     expect(loanInterest(1000, 150)).toBe(15)
     expect(loanInterest(1000, 300)).toBe(30)
+    expect(loanInterest(1000, 800)).toBe(80) // 緊急信貸 8%／月（BAL §2）
+    expect(loanInterest(2000, 800)).toBe(160)
+    expect(loanInterest(1001, 800)).toBe(81) // 80.08 → 81
     expect(loanInterest(12000, 150)).toBe(180)
     expect(loanInterest(0, 150)).toBe(0)
   })
@@ -189,11 +192,12 @@ describe('oracle：利息與信用額度（GD L44、L47、§2 步驟 4）', () =
     ).toBe(45)
   })
 
-  it('信用額度 = 3×薪資 + 3×上次結算被動收入', () => {
-    expect(creditLimit(PROFESSIONS.nurse.salary, 0)).toBe(12000)
-    expect(creditLimit(PROFESSIONS.nurse.salary, 1000)).toBe(15000)
-    expect(creditLimit(PROFESSIONS.rider.salary, 0)).toBe(7800)
-    expect(creditLimit(PROFESSIONS.engineer.salary, 0)).toBe(16800)
+  it('信用額度 = 1×薪資 + 2×上次結算被動收入（BAL §2；GD §8.1 A6）', () => {
+    expect(creditLimit(3000, 0)).toBe(3000) // 護理師
+    expect(creditLimit(3000, 1000)).toBe(5000) // 3000 + 2×1000
+    expect(creditLimit(PROFESSIONS.rider.salary, 0)).toBe(PROFESSIONS.rider.salary)
+    expect(creditLimit(3900, 0)).toBe(3900) // 工程師
+    expect(creditLimit(2325, 123)).toBe(2571) // 2325 + 246
   })
 })
 
@@ -205,16 +209,16 @@ describe('oracle：複利倍率順序（GD §2，L53–59、L72）', () => {
     expect(b.mult).toBe(1300) // 1000×1200/1000=1200；+100=1300
   })
 
-  it('同樣 base 80 下，排列影響被動收入：105 vs 104', () => {
-    expect(boardPassive(board('M1', 'M4'), { cycle: 'stable' }).passive).toBe(105) // 80×1320/1000=105.6
-    expect(boardPassive(board('M4', 'M1'), { cycle: 'stable' }).passive).toBe(104) // 80×1300/1000=104
+  it('同樣 base 140 下，排列影響被動收入：184 vs 182', () => {
+    expect(boardPassive(board('M1', 'M4'), { cycle: 'stable' }).passive).toBe(184) // 140×1320/1000=184.8
+    expect(boardPassive(board('M4', 'M1'), { cycle: 'stable' }).passive).toBe(182) // 140×1300/1000=182
   })
 
   it('太陽能板 F3（+50）與 M1（+100）、M4（×1.2）的排列', () => {
     expect(boardPassive(board('M1', 'F3', 'M4'), { cycle: 'stable' }).mult).toBe(1380) // 1100→1150→1380
     expect(boardPassive(board('F3', 'M1', 'M4'), { cycle: 'stable' }).mult).toBe(1380) // 1050→1150→1380
     expect(boardPassive(board('M4', 'M1', 'F3'), { cycle: 'stable' }).mult).toBe(1350) // 1200→1300→1350
-    expect(boardPassive(board('M1', 'F3', 'M4'), { cycle: 'stable' }).passive).toBe(110) // 80×1380/1000=110.4
+    expect(boardPassive(board('M1', 'F3', 'M4'), { cycle: 'stable' }).passive).toBe(193) // 140×1380/1000=193.2
   })
 
   it('兩張 ×1.2 連乘 = 1440', () => {
@@ -232,10 +236,10 @@ describe('oracle：複利倍率順序（GD §2，L53–59、L72）', () => {
 
   it('倍率作用在 base 總和（含倍率卡右邊的卡）：B1+M1+B2+M4+H1', () => {
     const r = boardPassive(board('B1', 'M1', 'B2', 'M4', 'H1'), { cycle: 'stable' })
-    expect(r.cards).toEqual([200, 80, 670, 0, 270])
-    expect(r.base).toBe(1220)
+    expect(r.cards).toEqual([360, 140, 1200, 0, 480])
+    expect(r.base).toBe(2180) // 360+140+1200+0+480
     expect(r.mult).toBe(1320)
-    expect(r.passive).toBe(1610) // 1220×1320/1000 = 1610.4
+    expect(r.passive).toBe(2877) // 2180×1320/1000 = 2877.6
   })
 
   it('空資產板：passive 0、mult 1000', () => {
@@ -245,53 +249,54 @@ describe('oracle：複利倍率順序（GD §2，L53–59、L72）', () => {
 
 describe('oracle：景氣、協同與職業加成', () => {
   it('停車位 H3：繁榮 ×1.5，其餘景氣不變', () => {
-    expect(boardPassive(board('H3'), { cycle: 'boom' }).passive).toBe(255) // 170×1500/1000
-    expect(boardPassive(board('H3'), { cycle: 'stable' }).passive).toBe(170)
-    expect(boardPassive(board('H3'), { cycle: 'recession' }).passive).toBe(170)
-    expect(baselinePassive(board('H3'))).toBe(170)
+    expect(boardPassive(board('H3'), { cycle: 'boom' }).passive).toBe(450) // 300×1500/1000
+    expect(boardPassive(board('H3'), { cycle: 'stable' }).passive).toBe(300)
+    expect(boardPassive(board('H3'), { cycle: 'recession' }).passive).toBe(300)
+    expect(baselinePassive(board('H3'))).toBe(300)
   })
 
   it('高股息股 M2：衰退 ×0.5', () => {
-    expect(boardPassive(board('M2'), { cycle: 'recession' }).passive).toBe(165) // 330×500/1000
-    expect(boardPassive(board('M2'), { cycle: 'stable' }).passive).toBe(330)
-    expect(boardPassive(board('M2'), { cycle: 'boom' }).passive).toBe(330)
-    expect(baselinePassive(board('M2'))).toBe(330)
+    expect(boardPassive(board('M2'), { cycle: 'recession' }).passive).toBe(295) // 590×500/1000
+    expect(boardPassive(board('M2'), { cycle: 'stable' }).passive).toBe(590)
+    expect(boardPassive(board('M2'), { cycle: 'boom' }).passive).toBe(590)
+    expect(baselinePassive(board('M2'))).toBe(590)
   })
 
   it('公債 M5 現金流不受景氣影響', () => {
-    expect(boardPassive(board('M5'), { cycle: 'recession' }).passive).toBe(250)
-    expect(boardPassive(board('M5'), { cycle: 'boom' }).passive).toBe(250)
+    expect(boardPassive(board('M5'), { cycle: 'recession' }).passive).toBe(450)
+    expect(boardPassive(board('M5'), { cycle: 'boom' }).passive).toBe(450)
   })
 
-  it('協同：包租聯盟 H5「每張其他房產 +80」', () => {
-    expect(boardPassive(board('H5'), { cycle: 'stable' }).passive).toBe(400)
-    // H5 = 400 + 80×2 = 560；H1 270；H3 170 → 1000
-    expect(boardPassive(board('H5', 'H1', 'H3'), { cycle: 'stable' }).passive).toBe(1000)
-    // 兩張 H5 互相加成：各 400+80 = 480 → 960
-    expect(boardPassive(board('H5', 'H5'), { cycle: 'stable' }).passive).toBe(960)
-    // 繁榮下 H3 變 255：560+270+255
-    expect(boardPassive(board('H5', 'H1', 'H3'), { cycle: 'boom' }).passive).toBe(1085)
+  it('協同：包租聯盟 H5「每張其他房產 +140」（A7／A-6：以整個資產板計數，不分左右）', () => {
+    expect(boardPassive(board('H5'), { cycle: 'stable' }).passive).toBe(720)
+    // H5 = 720 + 140×2 = 1000；H1 480；H3 300 → 1780
+    expect(boardPassive(board('H5', 'H1', 'H3'), { cycle: 'stable' }).passive).toBe(1780)
+    expect(boardPassive(board('H1', 'H3', 'H5'), { cycle: 'stable' }).passive).toBe(1780) // 排列不影響
+    // 兩張 H5 互相加成：各 720+140 = 860 → 1720
+    expect(boardPassive(board('H5', 'H5'), { cycle: 'stable' }).passive).toBe(1720)
+    // 繁榮下 H3 變 450：1000+480+450
+    expect(boardPassive(board('H5', 'H1', 'H3'), { cycle: 'boom' }).passive).toBe(1930)
   })
 
-  it('協同：自動販賣機 B5「每張其他實體 +30」、個人部落格 D1「每張其他數位 +40」', () => {
-    expect(boardPassive(board('B5', 'B1'), { cycle: 'stable' }).passive).toBe(360) // 160 + 200
-    expect(boardPassive(board('B5', 'B5'), { cycle: 'stable' }).passive).toBe(320) // 160 + 160
-    expect(boardPassive(board('D1', 'D2'), { cycle: 'stable' }).passive).toBe(410) // 120 + 290
+  it('協同：自動販賣機 B5「每張其他實體 +50」、個人部落格 D1「每張其他數位 +70」', () => {
+    expect(boardPassive(board('B5', 'B1'), { cycle: 'stable' }).passive).toBe(640) // 280 + 360
+    expect(boardPassive(board('B5', 'B5'), { cycle: 'stable' }).passive).toBe(560) // 280 + 280
+    expect(boardPassive(board('D1', 'D2'), { cycle: 'stable' }).passive).toBe(730) // 210 + 520
   })
 
-  it('工程師：數位卡 floor(card_cf × 125 / 100)（GD L56）', () => {
+  it('工程師：先加協同、再套 floor(× 125 / 100)（GD §8.1 A7）', () => {
     const eng = { cycle: 'stable' as Cycle, digitalPct: PROFESSIONS.engineer.digitalPct }
-    expect(boardPassive(board('D1'), eng).passive).toBe(100) // 80×1.25
-    // D1=120→150；D2=290→362.5→362
+    expect(boardPassive(board('D1'), eng).passive).toBe(175) // 140×1.25
+    // D1=140+70=210→262.5→262；D2=520→650
     const r = boardPassive(board('D1', 'D2'), eng)
-    expect(r.cards).toEqual([150, 362])
-    expect(r.passive).toBe(512)
-    // D1=120→150；D3=470→587.5→587
-    expect(boardPassive(board('D1', 'D3'), eng).passive).toBe(737)
+    expect(r.cards).toEqual([262, 650])
+    expect(r.passive).toBe(912)
+    // D1=210→262；D3=840→1050
+    expect(boardPassive(board('D1', 'D3'), eng).passive).toBe(1312)
     // 非數位卡不受影響
-    expect(boardPassive(board('H1'), eng).passive).toBe(270)
+    expect(boardPassive(board('H1'), eng).passive).toBe(480)
     // 基準被動收入仍含職業加成（職業加成不是景氣係數）
-    expect(baselinePassive(board('D2'), { digitalPct: 125 })).toBe(362)
+    expect(baselinePassive(board('D2'), { digitalPct: 125 })).toBe(650)
   })
 })
 
@@ -300,7 +305,7 @@ describe('oracle：支出與淨月現金流（GD L43–48）', () => {
   it('支出下限 = floor(開局支出 × 60%)', () => {
     expect(expenseFloor(2600)).toBe(1560)
     expect(expenseFloor(1800)).toBe(1080)
-    expect(expenseFloor(3400)).toBe(2040)
+    expect(expenseFloor(3500)).toBe(2100)
   })
 
   it('節流卡扣支出；不會低於下限', () => {
@@ -313,19 +318,19 @@ describe('oracle：支出與淨月現金流（GD L43–48）', () => {
   })
 
   it('淨月現金流 = 薪資 + 被動收入 − 總支出', () => {
-    expect(monthlyNet(4000, 0, 2600)).toBe(1400) // 護理師空板
-    expect(monthlyNet(2600, 0, 1800)).toBe(800) // 外送騎士
-    expect(monthlyNet(5600, 0, 3400)).toBe(2200) // 工程師
-    // 護理師 + H1（貸款 4800 → 利息 24）：4000 + 270 − (2600 + 24) = 1646
-    expect(monthlyNet(4000, 270, 2600 + loanInterest(4800, 50))).toBe(1646)
+    expect(monthlyNet(3000, 0, 2600)).toBe(400) // 護理師空板
+    expect(monthlyNet(2325, 0, 1800)).toBe(525) // 外送騎士（BAL §1 薪資 2,325）
+    expect(monthlyNet(3900, 0, 3500)).toBe(400) // 工程師
+    // 護理師 + H1（貸款 4800 → 利息 24）：3000 + 480 − (2600 + 24) = 856
+    expect(monthlyNet(3000, 480, 2600 + loanInterest(4800, 50))).toBe(856)
   })
 })
 
 describe('oracle：事件數字（BAL §4）', () => {
   it('E02 加薪 5%，floor 到 10 元', () => {
-    expect(raisedSalary(4000)).toBe(4200)
-    expect(raisedSalary(2600)).toBe(2730)
-    expect(raisedSalary(5600)).toBe(5880)
+    expect(raisedSalary(3000)).toBe(3150)
+    expect(raisedSalary(2325)).toBe(2440) // 2441.25 → 2441 → 2440
+    expect(raisedSalary(3900)).toBe(4090) // 4095 → 4090
     expect(raisedSalary(3333)).toBe(3490) // 3333×1.05=3499.65 → 3499 → 3490
   })
   it('E12 稅務提醒 −floor(被動×10%)', () => {
@@ -367,7 +372,7 @@ describe('oracle：完整結算 settle（GD §2 步驟 1–9）', () => {
   const rider = (over: Partial<SettleInput> = {}): SettleInput => ({
     turn: 5,
     cash: 1000,
-    salary: 2600,
+    salary: PROFESSIONS.rider.salary,
     expenseItemsTotal: 1800,
     expenseDelta: -720, // 支出 1800−720 = 1080 = 下限
     expenseFloor: 1080,
@@ -380,113 +385,122 @@ describe('oracle：完整結算 settle（GD §2 步驟 1–9）', () => {
     ...over,
   })
 
-  it('護理師第 1 月空板：現金 3000 + 4000 − 2600 = 4400；連勝 0', () => {
+  it('護理師第 1 月空板：現金 3000 + 3000 − 2600 = 3400；連勝 0', () => {
     const r = settle(nurse())
     expect(r.passive).toBe(0)
     expect(r.totalExpense).toBe(2600)
-    expect(r.monthlyNet).toBe(1400)
-    expect(r.cashAfter).toBe(4400)
+    expect(r.monthlyNet).toBe(400)
+    expect(r.cashAfter).toBe(3400)
     expect(r.winStreak).toBe(0)
     expect(r.status).toEqual({ kind: 'playing' })
   })
 
   it('事件一次性金額與延遲返還計入現金（GD L62）', () => {
     const r = settle(nurse({ eventCash: -600, payout: 500 }))
-    expect(r.cashAfter).toBe(3000 + 4000 - 2600 - 600 + 500)
+    expect(r.cashAfter).toBe(3000 + 3000 - 2600 - 600 + 500) // 3300
   })
 
-  // 板子 B1+B2+B3 = 200+670+1280 = 2150；支出 2600−450 = 2150
-  const eqBoard = board('B1', 'B2', 'B3')
+  // 板子 B1+B2 = 360+1200 = 1560；支出 2600−1040 = 1560（剛好等於護理師支出下限 floor(2600×60%)=1560）
+  const eqBoard = board('B1', 'B2')
   it('邊界：基準被動收入 == 總支出 → 達標；連勝 0→1 仍在進行', () => {
-    const r = settle(nurse({ turn: 6, board: eqBoard, expenseDelta: -450, winStreak: 0 }))
-    expect(r.baselinePassive).toBe(2150)
-    expect(r.totalExpense).toBe(2150)
+    const r = settle(nurse({ turn: 6, board: eqBoard, expenseDelta: -1040, winStreak: 0 }))
+    expect(r.baselinePassive).toBe(1560)
+    expect(r.totalExpense).toBe(1560)
     expect(r.winConditionMet).toBe(true)
     expect(r.winStreak).toBe(1)
     expect(r.status).toEqual({ kind: 'playing' })
   })
   it('連勝 1→2 → won', () => {
-    const r = settle(nurse({ turn: 7, board: eqBoard, expenseDelta: -450, winStreak: 1 }))
+    const r = settle(nurse({ turn: 7, board: eqBoard, expenseDelta: -1040, winStreak: 1 }))
     expect(r.winStreak).toBe(2)
     expect(r.status).toEqual({ kind: 'won' })
   })
   it('邊界：總支出多 1 元 → 不達標，連勝歸零', () => {
-    const r = settle(nurse({ turn: 7, board: eqBoard, expenseDelta: -449, winStreak: 1 }))
-    expect(r.totalExpense).toBe(2151)
+    const r = settle(nurse({ turn: 7, board: eqBoard, expenseDelta: -1039, winStreak: 1 }))
+    expect(r.totalExpense).toBe(1561)
     expect(r.winConditionMet).toBe(false)
     expect(r.winStreak).toBe(0)
     expect(r.status).toEqual({ kind: 'playing' })
   })
 
-  it('D-005：繁榮加成不算進勝利判定（H3 繁榮 255 > 170）', () => {
-    // rider 支出 1080；板 H3+B2+B1：基準 170+670+200=1040 < 1080；繁榮實收 255+670+200=1125 ≥ 1080
-    const r = settle(rider({ board: board('H3', 'B2', 'B1'), cycle: 'boom' }))
-    expect(r.passive).toBe(1125)
-    expect(r.baselinePassive).toBe(1040)
+  it('D-005：繁榮加成不算進勝利判定（H3 繁榮 450 > 300）', () => {
+    // rider 支出 1800+100 = 1900；板 H3+B2+B1：基準 300+1200+360=1860 < 1900；繁榮實收 450+1200+360=2010 ≥ 1900
+    const r = settle(rider({ board: board('H3', 'B2', 'B1'), cycle: 'boom', expenseDelta: 100 }))
+    expect(r.passive).toBe(2010)
+    expect(r.baselinePassive).toBe(1860)
+    expect(r.totalExpense).toBe(1900)
     expect(r.winConditionMet).toBe(false)
     expect(r.winStreak).toBe(0)
-    expect(r.cashAfter).toBe(1000 + 2600 + 1125 - 1080) // 實際現金照繁榮收入入帳
+    expect(r.cashAfter).toBe(1000 + PROFESSIONS.rider.salary + 2010 - 1900) // 實際現金照繁榮收入入帳
   })
-  it('D-005：衰退減收不影響勝利判定（M2 衰退 165，基準 330）', () => {
-    // 基準 330+670+200 = 1200 ≥ 1080 → 達標；衰退實收 165+670+200 = 1035 < 1080 仍算達標
-    const r = settle(rider({ board: board('M2', 'B2', 'B1'), cycle: 'recession' }))
-    expect(r.passive).toBe(1035)
-    expect(r.baselinePassive).toBe(1200)
+  it('D-005：衰退減收不影響勝利判定（M2 衰退 295，基準 590）', () => {
+    // 基準 590+1200+360 = 2150 ≥ 1900 → 達標；衰退實收 295+1200+360 = 1855 < 1900 仍算達標
+    const r = settle(rider({ board: board('M2', 'B2', 'B1'), cycle: 'recession', expenseDelta: 100 }))
+    expect(r.passive).toBe(1855)
+    expect(r.baselinePassive).toBe(2150)
     expect(r.winConditionMet).toBe(true)
     expect(r.winStreak).toBe(1)
-    expect(r.monthlyNet).toBe(2600 + 1035 - 1080)
+    expect(r.monthlyNet).toBe(PROFESSIONS.rider.salary + 1855 - 1900)
   })
 
-  it('利息計入總支出並影響勝利判定（基準 1200，支出 1080）', () => {
+  it('利息計入總支出並影響勝利判定（基準 2150，支出 1800）', () => {
     const b = board('M2', 'B2', 'B1')
-    // 本金 24000@50 → 利息 120 → 總支出 1200 == 基準 → 達標
-    expect(settle(rider({ board: b, loans: [{ principal: 24000, rateBp: 50 }] })).winConditionMet).toBe(true)
-    // 本金 24001@50 → 120.005 → 121 → 總支出 1201 > 1200 → 不達標
-    const r = settle(rider({ board: b, loans: [{ principal: 24001, rateBp: 50 }] }))
-    expect(r.interest).toBe(121)
+    // 本金 70000@50 → 利息 350 → 總支出 2150 == 基準 → 達標
+    expect(settle(rider({ board: b, expenseDelta: 0, loans: [{ principal: 70000, rateBp: 50 }] })).winConditionMet).toBe(true)
+    // 本金 70001@50 → 350.005 → 351 → 總支出 2151 > 2150 → 不達標
+    const r = settle(rider({ board: b, expenseDelta: 0, loans: [{ principal: 70001, rateBp: 50 }] }))
+    expect(r.interest).toBe(351)
     expect(r.winConditionMet).toBe(false)
   })
 
   it('現金 < 0：以 1000 為單位自動借緊急信貸（信用足夠）', () => {
-    // 護理師：現金 100，支出 +2000 → 4600；淨 4000−4600 = −600 → 現金 −500 → 借 1000 → 500
+    // 護理師：現金 100，支出 2600+2000 = 4600；淨 3000−4600 = −1600 → 現金 −1500 → 借 2000（額度 3000）→ 500
     const r = settle(nurse({ cash: 100, expenseDelta: 2000 }))
-    expect(r.cashBeforeEmergency).toBe(-500)
-    expect(r.emergencyLoan).toBe(1000)
+    expect(r.cashBeforeEmergency).toBe(-1500)
+    expect(r.emergencyLoan).toBe(2000)
     expect(r.cashAfter).toBe(500)
     expect(r.bankrupt).toBe(false)
   })
 
-  it('破產：現金 < 0 且信用額度不足（額度 12000，已借 12000）', () => {
-    // 利息 180；總支出 4600+180 = 4780；現金 0+4000−4780 = −780；需借 1000；12000+1000 > 12000
-    const r = settle(nurse({ turn: 9, cash: 0, expenseDelta: 2000, loans: [{ principal: 12000, rateBp: 150 }] }))
-    expect(r.interest).toBe(180)
-    expect(r.cashBeforeEmergency).toBe(-780)
+  it('破產：現金 < 0 且信用額度不足（額度 3000，已借 3000）', () => {
+    // 利息 3000×150bp = 45；總支出 4600+45 = 4645；現金 0+3000−4645 = −1645；需借 2000；3000+2000 > 3000
+    const r = settle(nurse({ turn: 9, cash: 0, expenseDelta: 2000, loans: [{ principal: 3000, rateBp: 150 }] }))
+    expect(r.interest).toBe(45)
+    expect(r.cashBeforeEmergency).toBe(-1645)
     expect(r.bankrupt).toBe(true)
     expect(r.emergencyLoan).toBe(0)
     expect(r.status).toEqual({ kind: 'lost', reason: 'bankrupt' })
   })
-  it('信用額度用「上次結算被動收入」：400 → 額度 13200，同局面不破產', () => {
-    const r = settle(
-      nurse({ turn: 9, cash: 0, expenseDelta: 2000, loans: [{ principal: 12000, rateBp: 150 }], lastSettledPassive: 400 }),
-    )
-    expect(r.bankrupt).toBe(false)
-    expect(r.emergencyLoan).toBe(1000)
-    expect(r.cashAfter).toBe(-780 + 1000)
+  it('信用額度 = 1×薪資 + 2×「上次結算」被動收入：400 → 額度 3800', () => {
+    // 已借 1800@150 → 利息 27；現金 0+3000−4627 = −1627；需借 2000；1800+2000 = 3800 = 額度 → 可借
+    const loans = [{ principal: 1800, rateBp: 150 }]
+    const ok = settle(nurse({ turn: 9, cash: 0, expenseDelta: 2000, loans, lastSettledPassive: 400 }))
+    expect(ok.interest).toBe(27)
+    expect(ok.bankrupt).toBe(false)
+    expect(ok.emergencyLoan).toBe(2000)
+    expect(ok.cashAfter).toBe(-1627 + 2000)
+    // 被動收入 399 → 額度 3798 < 3800 → 破產；沒有被動 → 額度 3000 → 破產
+    expect(settle(nurse({ turn: 9, cash: 0, expenseDelta: 2000, loans, lastSettledPassive: 399 })).bankrupt).toBe(true)
+    expect(settle(nurse({ turn: 9, cash: 0, expenseDelta: 2000, loans, lastSettledPassive: 0 })).bankrupt).toBe(true)
   })
   it('邊界：貸款合計「剛好等於」額度仍可借；多 1 元就破產', () => {
-    // 11000@150 → 利息 165 → 總支出 4765 → 現金 −765 → 需借 1000 → 合計 12000 = 額度 → 可借
-    const ok = settle(nurse({ turn: 9, cash: 0, expenseDelta: 2000, loans: [{ principal: 11000, rateBp: 150 }] }))
-    expect(ok.interest).toBe(165)
+    // 1000@150 → 利息 15 → 總支出 4615 → 現金 −1615 → 需借 2000 → 合計 3000 = 額度 → 可借
+    const ok = settle(nurse({ turn: 9, cash: 0, expenseDelta: 2000, loans: [{ principal: 1000, rateBp: 150 }] }))
+    expect(ok.interest).toBe(15)
     expect(ok.bankrupt).toBe(false)
-    // 11001@150 → 利息 166（165.015 進位）→ 現金 −766 → 11001+1000 = 12001 > 12000 → 破產
-    const bad = settle(nurse({ turn: 9, cash: 0, expenseDelta: 2000, loans: [{ principal: 11001, rateBp: 150 }] }))
-    expect(bad.interest).toBe(166)
+    // 1001@150 → 利息 16（15.015 進位）→ 現金 −1616 → 1001+2000 = 3001 > 3000 → 破產
+    const bad = settle(nurse({ turn: 9, cash: 0, expenseDelta: 2000, loans: [{ principal: 1001, rateBp: 150 }] }))
+    expect(bad.interest).toBe(16)
     expect(bad.bankrupt).toBe(true)
   })
+  it('緊急信貸利率 8%：下一個月利息 = ceil(本金×800bp)', () => {
+    expect(totalInterest([{ principal: 2000, rateBp: SPEC.emergencyLoanRateBp }])).toBe(160)
+    expect(SPEC.emergencyLoanRateBp).toBe(800)
+  })
 
-  it('優先順序：破產 > 勝利（流程圖 GD L35）', () => {
-    // 本應達標（連勝 1→2），但現金 −16000 且額度只有 12000 → bankrupt，不得判勝
-    const r = settle(nurse({ turn: 10, cash: -20000, board: eqBoard, expenseDelta: -450, winStreak: 1 }))
+  it('優先順序：破產 > 勝利（A-2：GD §2 偽碼步驟 7 在步驟 8 之前）', () => {
+    // 本應達標（連勝 1→2），但現金 −20000 且額度只有 3000 → bankrupt，不得判勝
+    const r = settle(nurse({ turn: 10, cash: -20000, board: eqBoard, expenseDelta: -1040, winStreak: 1 }))
     expect(r.winConditionMet).toBe(false)
     expect(r.bankrupt).toBe(true)
     expect(r.status).toEqual({ kind: 'lost', reason: 'bankrupt' })
@@ -497,19 +511,19 @@ describe('oracle：完整結算 settle（GD §2 步驟 1–9）', () => {
     expect(settle(nurse({ turn: 23 })).status).toEqual({ kind: 'playing' })
   })
   it('第 24 月剛好湊滿連續 2 回合 → won，不是 timeout（GD L69「且未勝利」）', () => {
-    const r = settle(nurse({ turn: 24, board: eqBoard, expenseDelta: -450, winStreak: 1 }))
+    const r = settle(nurse({ turn: 24, board: eqBoard, expenseDelta: -1040, winStreak: 1 }))
     expect(r.status).toEqual({ kind: 'won' })
   })
   it('第 24 月同時破產 → bankrupt，不是 timeout', () => {
-    const r = settle(nurse({ turn: 24, cash: 0, expenseDelta: 2000, loans: [{ principal: 12000, rateBp: 150 }] }))
+    const r = settle(nurse({ turn: 24, cash: 0, expenseDelta: 2000, loans: [{ principal: 3000, rateBp: 150 }] }))
     expect(r.status).toEqual({ kind: 'lost', reason: 'bankrupt' })
   })
 
   it('B-3：只按結束回合 24 個月，三個職業都不可能勝利，最後 timeout', () => {
     const cases = [
-      { id: 'nurse' as const, items: 2600, floor: 1560, finalCash: 3000 + 24 * 1400 },
-      { id: 'rider' as const, items: 1800, floor: 1080, finalCash: 1000 + 24 * 800 },
-      { id: 'engineer' as const, items: 3400, floor: 2040, finalCash: 3000 + 24 * 2200 },
+      { id: 'nurse' as const, items: 2600, floor: 1560, finalCash: 3000 + 24 * (3000 - 2600) },
+      { id: 'rider' as const, items: 1800, floor: 1080, finalCash: 1000 + 24 * (PROFESSIONS.rider.salary - 1800) },
+      { id: 'engineer' as const, items: 3500, floor: 2100, finalCash: 3000 + 24 * (3900 - 3500) },
     ]
     for (const k of cases) {
       const p = PROFESSIONS[k.id]
@@ -581,7 +595,7 @@ describe('oracle：資料表與 docs/BALANCE.md 一致（偵測文件漂移）',
     }
   })
 
-  it('景氣係數與全域常數', () => {
+  it('景氣係數與全域常數（含 D-006 新值：信用額度、緊急信貸 8%、賣出 75%）', () => {
     expect(CYCLES).toEqual({
       stable: { buyPct: 100, sellPct: 100 },
       boom: { buyPct: 110, sellPct: 110 },
@@ -594,11 +608,44 @@ describe('oracle：資料表與 docs/BALANCE.md 一致（偵測文件漂移）',
     expect(doc).toMatch(/\| rerollCost \| 200，同月每次 \+200/)
     expect(doc).toMatch(/資產貸款月利率 \| 50 bp/)
     expect(doc).toMatch(/月利率 150 bp/)
-    expect(doc).toMatch(/月利率 300 bp/)
-    expect(doc).toMatch(/3 × 薪資 \+ 3 × 上次結算被動收入/)
+    expect(doc).toMatch(/月利率 800 bp/)
+    expect(doc).toMatch(/1 × 薪資 \+ 2 × 上次結算被動收入/)
+    expect(doc).toMatch(/floor\(原價 × 75% × 景氣賣價係數\)/)
+    expect(doc).toMatch(/`sellBasePct = 75`/)
     expect(SPEC.maxTurns).toBe(24)
     expect(SPEC.winStreakRequired).toBe(2)
     expect(SPEC.boardSlots).toBe(5)
     expect(SPEC.marketOffers).toBe(3)
+    expect(SPEC.creditSalaryMultiple).toBe(1)
+    expect(SPEC.creditPassiveMultiple).toBe(2)
+    expect(SPEC.emergencyLoanRateBp).toBe(800)
+    expect(SPEC.sellBasePct).toBe(75)
+  })
+
+  it('協同加成與老家車庫 G1 與文件一致', () => {
+    const line = (id: string): string => doc.split('\n').find((l) => l.startsWith(`| ${id} |`)) ?? ''
+    expect(line('H5')).toContain('每張其他房產 +140')
+    expect(line('B5')).toContain('每張其他實體 +50')
+    expect(line('D1')).toContain('每張其他數位 +70')
+    expect(CARDS.H5.synergy?.amount).toBe(140)
+    expect(CARDS.B5.synergy?.amount).toBe(50)
+    expect(CARDS.D1.synergy?.amount).toBe(70)
+    expect(doc).toMatch(/月現金流 180、價格 2,000/)
+    expect(CARDS.G1.cashflow).toBe(180)
+    expect(CARDS.G1.price).toBe(2000)
+  })
+
+  it('B-7：最大一次性毛額收益（E01、E10 最高返還）≤ 最低月薪職業的月薪；文件所寫的月薪等於 oracle', () => {
+    const minSalary = Math.min(...Object.values(PROFESSIONS).map((p) => p.salary))
+    expect(doc).toContain(`現為外送騎士 ${minSalary.toLocaleString('en-US')}`)
+    const e01 = Number(/\| E01 \|[^\n]*現金 \+([\d,]+)/.exec(doc)?.[1].replace(',', ''))
+    const e10 = /\| E10 \|[^\n]*隨機返還 ([\d／,]+)/.exec(doc)?.[1].split('／').map((x) => Number(x.replace(',', '')))
+    expect(e01).toBe(2000)
+    expect(e10).toEqual([0, 500, 1500, 2300])
+    expect(e01, 'E01 毛額').toBeLessThanOrEqual(minSalary)
+    expect(Math.max(...(e10 as number[])), 'E10 最高毛額返還').toBeLessThanOrEqual(minSalary)
+    // E03 +500；E09 A 永久支出 +150 ≤ +200
+    expect(doc).toMatch(/\| E03 \|[^\n]*現金 \+500/)
+    expect(doc).toMatch(/\| E09 \|[^\n]*A：支出 \+150（永久）/)
   })
 })
