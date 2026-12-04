@@ -1,42 +1,69 @@
 /**
- * UI-side PROPOSAL of the engine ↔ UI contract.
+ * UI-side PROPOSAL of the engine ↔ UI contract (Sprint 1, per docs/GAME_DESIGN.md §8 + BALANCE.md).
  *
- * `src/engine/types.ts` is still a stub owned by 引擎 Agent. Until the real
- * engine lands, the UI codes against these shapes. They are written so that
- * they can be moved into `src/engine/types.ts` (or mapped from it) without
- * touching any component. All money is integer minor units (cents).
+ * `src/engine/types.ts` is owned by 引擎 Agent and still a stub. Until the real engine
+ * lands, the UI codes against these shapes via `src/ui/game/engine.ts`. Anything that
+ * differs from the final engine types gets mapped in that one adapter file.
+ * All money is integer 元 (no decimals).
  */
 
-/** Integer minor units (1 = $0.01). Never a float. */
+/** Integer 元. Never a float. */
 export type Money = number
 
-/** 'lost' = ran out of turns without escaping (D-004). Proposal: add to engine GamePhase. */
-export type GamePhase = 'rat-race' | 'won' | 'bankrupt' | 'lost'
+/** Game outcome (engine decision): NOT a phase. Exact playing/won payload TBD by engine. */
+export type GameStatus =
+  | { kind: 'playing' }
+  | { kind: 'won'; turn: number }
+  | { kind: 'lost'; reason: 'timeout' | 'bankrupt' }
 
-/** Sub-step inside one month. roll → choose → resolve → (endMonth) → roll … */
-export type TurnStage = 'roll' | 'choose' | 'resolve'
+/** Step within the current month. 'event' = a choice event must be answered before anything else. */
+export type MonthPhase = 'event' | 'action'
 
-export type AssetKind = 'realestate' | 'business' | 'stock'
+export type Economy = 'stable' | 'boom' | 'recession'
 
-export interface Asset {
+export type CardTag = 'property' | 'market' | 'physical' | 'digital' | 'frugal'
+
+export interface CardDef {
   id: string
   name: string
-  kind: AssetKind
-  /** What the player paid in cash. */
-  costBasis: Money
-  /** Gross monthly income produced by this asset (counts as passive income). */
-  monthlyIncome: Money
-  /** Liability id financing this asset, if any. */
-  liabilityId?: string
+  tag: CardTag
+  tier: 1 | 2 | 3
+  price: Money
+  /** Down payment percent (100 = no loan). */
+  downPct: number
+  /** Printed monthly cashflow. */
+  cashflow: Money
+  /** Short effect text for the card face (≤ 2 lines). Empty when none. */
+  effectText: string
+  /** Multiplier add, in ‰ (100 = +0.1). */
+  multAdd?: number
+  /** Multiplier factor, in ‰ (1200 = ×1.2). */
+  multMul?: number
+  /** Monthly expense reduction (frugal cards). */
+  expenseCut?: Money
+  /** Only one copy may be owned. */
+  unique?: boolean
+  /** Buy/sell prices ignore the economy (bonds). */
+  ignoresEconomy?: boolean
+  /** Cashflow modifier by economy, in % (150 = ×1.5). */
+  economyCashflowPct?: Partial<Record<Economy, number>>
+  /** + amount per OTHER owned card with this tag. */
+  synergy?: { tag: CardTag; amount: Money }
 }
 
-export interface Liability {
+export interface OwnedAsset {
+  uid: string
+  cardId: string
+  boughtTurn: number
+}
+
+export interface Loan {
   id: string
-  name: string
-  balance: Money
-  monthlyPayment: Money
-  /** Bank loans can be taken / repaid freely; others are fixed. */
-  kind: 'mortgage' | 'consumer' | 'bank-loan' | 'asset-debt'
+  kind: 'asset' | 'personal' | 'emergency'
+  principal: Money
+  /** Monthly rate in basis points. */
+  rateBp: number
+  assetUid?: string
 }
 
 export interface ExpenseLine {
@@ -45,115 +72,151 @@ export interface ExpenseLine {
   amount: Money
 }
 
-export interface Career {
+export interface Profession {
   id: string
   name: string
-  tagline: string
   salary: Money
   startingCash: Money
-  /** Living expenses excluding liability payments. */
   expenses: ExpenseLine[]
-  liabilities: Liability[]
+  perk: string
+  difficulty: string
+  /** Engineer: digital cards cashflow × pct / 100. */
+  digitalBonusPct?: number
 }
 
-export interface Player {
-  careerId: string
-  cash: Money
-  salary: Money
-  expenses: ExpenseLine[]
-  assets: Asset[]
-  liabilities: Liability[]
+export interface EventChoice {
+  id: 'A' | 'B'
+  label: string
 }
 
-export type CardDeck = 'opportunity' | 'market' | 'life'
-
-export type CardEffect =
-  | {
-      type: 'buy-asset'
-      asset: Omit<Asset, 'id' | 'liabilityId' | 'costBasis'>
-      downPayment: Money
-      debt?: { balance: Money; monthlyPayment: Money }
-    }
-  /** Sells the player's first asset of `kind` at (costBasis + debt) × pct / 100, debt is paid off. */
-  | { type: 'sell-asset'; kind: AssetKind; pricePct: number }
-  | { type: 'pay'; amount: Money }
-  | { type: 'finance'; name: string; balance: Money; monthlyPayment: Money }
-  | { type: 'raise'; salaryDelta: Money; cost: Money }
-  | { type: 'nothing' }
-
-export interface Card {
+export interface EventDef {
   id: string
-  deck: CardDeck
-  title: string
-  flavor: string
-  /** Art key the UI maps to an SVG illustration. */
-  art: 'house' | 'shop' | 'chart' | 'storm' | 'car' | 'gift' | 'rocket' | 'coffee' | 'tooth' | 'laptop'
-  effect: CardEffect
+  name: string
+  kind: 'luck' | 'mishap' | 'choice'
+  text: string
+  choices?: EventChoice[]
 }
 
-/** A card currently offered to the player, with engine-computed preview. */
-export interface CardOffer {
-  card: Card
-  available: boolean
-  unavailableReason?: string
-  preview: {
-    cashDelta: Money
-    passiveDelta: Money
-    expenseDelta: Money
-    /** = change in monthly cashflow */
-    cashflowDelta: Money
-  }
+export interface MonthEvent {
+  eventId: string
+  /** For choice events: null until answered. */
+  choice: 'A' | 'B' | null
+  /** One-time cash applied at this month's settlement (GAME_DESIGN §2 step 6). */
+  cashAtSettlement: Money
+  /** Human-readable outcome once known. */
+  outcome: string
 }
 
-export interface Settlement {
-  /** Month number (1-based) that was settled. */
-  month: number
+/** Per-card step of the settlement, left → right, for the settlement animation. */
+export interface SettlementCardLine {
+  uid: string
+  cardId: string
+  cardCashflow: Money
+  multBefore: number
+  multAfter: number
+}
+
+export interface SettlementBreakdown {
+  lines: SettlementCardLine[]
+  base: Money
+  /** ‰ */
+  mult: number
+  passive: Money
+  expenses: Money
+  interest: Money
+  totalExpense: Money
   salary: Money
-  passiveIncome: Money
-  totalExpenses: Money
-  cashflow: Money
+  eventCash: Money
+  /** salary + passive − totalExpense + eventCash */
+  net: Money
+}
+
+export interface Settlement extends SettlementBreakdown {
+  turn: number
   cashBefore: Money
   cashAfter: Money
-  /** Loan the bank forced to cover a negative balance, 0 if none. */
-  forcedLoan: Money
-  freedomStreak: number
+  emergencyLoan: Money
+  winStreak: number
 }
 
 export interface LogEntry {
   id: number
-  month: number
+  turn: number
   tone: 'good' | 'bad' | 'neutral'
   text: string
 }
 
 export interface GameConfig {
-  careerId: string
+  professionId: string
   maxTurns?: number
 }
 
 export interface GameState {
   seed: number
-  rngState: number
-  /** Completed months, 0-based (matches engine stub). Current month = turn + 1. */
+  rng: number
+  /** Current month, 1-based (1..maxTurns). */
   turn: number
   maxTurns: number
-  phase: GamePhase
-  stage: TurnStage
-  player: Player
-  /** Last die roll (1–6) this month, null before rolling. */
-  dice: number | null
-  hand: CardOffer[]
-  /** Consecutive settled months with passive ≥ expenses. Win at 2. */
-  freedomStreak: number
+  status: GameStatus
+  phase: MonthPhase
+  professionId: string
+  salary: Money
+  expenses: ExpenseLine[]
+  expenseFloor: Money
+  cash: Money
+  loans: Loan[]
+  /** Ordered left → right, max boardSlots. */
+  board: OwnedAsset[]
+  boardSlots: number
+  market: { offers: (string | null)[]; rerollsThisTurn: number }
+  cycle: { current: Economy; next: Economy; monthsInState: number }
+  event: MonthEvent | null
+  /** Meme-coin stake (E10) paid out at next settlement. */
+  pendingStake: Money
+  winStreak: number
+  lastPassive: Money
+  lastSettledTurn: number
   lastSettlement: Settlement | null
   log: LogEntry[]
   nextId: number
 }
 
 export type GameAction =
-  | { type: 'roll' }
-  | { type: 'choose'; cardId: string }
-  | { type: 'pass' }
-  | { type: 'endMonth' }
+  | { type: 'buyOffer'; index: number; /** board full: sell this asset first, atomically */ replaceUid?: string }
+  | { type: 'sellAsset'; uid: string }
+  | { type: 'moveAsset'; uid: string; toIndex: number }
   | { type: 'takeLoan'; amount: Money }
-  | { type: 'repayLoan'; amount: Money }
+  | { type: 'repayLoan'; loanId: string; amount: Money }
+  | { type: 'rerollMarket' }
+  | { type: 'resolveEvent'; choice: 'A' | 'B' }
+  | { type: 'endTurn' }
+
+/** Engine-computed preview for buying market offer `index`. */
+export interface BuyPreview {
+  index: number
+  card: CardDef
+  canBuy: boolean
+  reason?: string
+  needsReplace: boolean
+  downPayment: Money
+  newLoan: Money
+  newInterest: Money
+  passiveBefore: Money
+  passiveAfter: Money
+  totalExpenseBefore: Money
+  totalExpenseAfter: Money
+  /** basis points, 10000 = 100% */
+  progressBefore: number
+  progressAfter: number
+  /** Card cashflow as it would count on the board right now (economy/synergy/perk). */
+  effectiveCashflow: Money
+}
+
+export interface SellPreview {
+  uid: string
+  canSell: boolean
+  reason?: string
+  price: Money
+  loanPayoff: Money
+  net: Money
+}
