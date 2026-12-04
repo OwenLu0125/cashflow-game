@@ -276,7 +276,10 @@ export function deriveView(s: E.GameState, settledFrom: E.GameState | null, log:
     repayable: av.repayable.map((r) => {
       const l = s.loans.find((x) => x.id === r.loanId)!
       const stepAmt = Math.min(step, l.principal)
-      return { loan: loanView(s, l), interest: E.loanInterest(l.principal, l.rateBp), step: stepAmt, canRepayStep: r.maxRepay >= stepAmt, canRepayAll: r.maxRepay >= l.principal }
+      // Validity (1,000 steps or full principal, cash) is the engine's call: dry-run REPAY_LOAN instead of
+      // reading maxRepay (fixed in engine PR #8) or duplicating the rule.
+      const ok = (amount: Money) => !E.dispatch(s, { type: 'REPAY_LOAN', turn: s.turn, loanId: l.id, amount, requestId: 'ui-preview' }).error
+      return { loan: loanView(s, l), interest: E.loanInterest(l.principal, l.rateBp), step: stepAmt, canRepayStep: ok(stepAmt), canRepayAll: ok(l.principal) }
     }),
     canBorrow: av.phase === 'action' && av.loan.canBorrow,
     loanStep: step,

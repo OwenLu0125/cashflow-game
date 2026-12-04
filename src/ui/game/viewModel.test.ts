@@ -59,3 +59,15 @@ describe('viewModel (UI-side selectors over the real engine)', () => {
     expect(v.status).toEqual(s.status)
   })
 })
+
+describe('repay validity comes from the engine', () => {
+  it('step and full repay flags match an engine dry-run', () => {
+    const s = structuredClone(E.midGameFixture) as E.GameState
+    const v = deriveView(s, null, [])
+    for (const r of v.repayable) {
+      const ok = (amount: number) => !E.dispatch(s, { type: 'REPAY_LOAN', turn: s.turn, loanId: r.loan.id, amount }).error
+      expect(r.canRepayStep).toBe(ok(r.step))
+      expect(r.canRepayAll).toBe(ok(r.loan.principal))
+    }
+  })
+})
