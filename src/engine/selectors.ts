@@ -4,7 +4,7 @@
  * 「預覽由引擎 selector 計算，不在 UI 算」).
  */
 import { DEFAULT_CONFIG } from './config/index.ts'
-import { ceilDiv, floorDiv, loanInterest, sum } from './money.ts'
+import { ceilDiv, floorDiv, isMoney, loanInterest, sum } from './money.ts'
 import type {
   AvailableActions,
   BuyPreview,
@@ -12,6 +12,7 @@ import type {
   EventOption,
   GameConfig,
   GameState,
+  Loan,
   Money,
   OpportunityCardDef,
   OwnedAsset,
@@ -85,13 +86,54 @@ export function creditLimit(s: GameState, c: GameConfig = DEFAULT_CONFIG): Money
 export const availableCredit = (s: GameState, c: GameConfig = DEFAULT_CONFIG): Money =>
   Math.max(0, creditLimit(s, c) - totalDebt(s))
 
+
+/** Step for a repayable (non-asset) loan. Asset loans cannot be repaid this way. */
+export function repayStep(loan: Loan, c: GameConfig = DEFAULT_CONFIG): Money {
+  if (loan.kind === 'personal') return c.personalLoan.step
+  if (loan.kind === 'emergency') return c.emergencyLoan.step
+  return 0
+}
+
+/**
+ * True iff REPAY_LOAN with this amount would pass amount validation
+ * (multiple of the loan step, or the full principal; at most cash).
+ * Shared with dispatch so availableActions.maxRepay can never disagree (CQ-002).
+ */
+export function isValidRepayAmount(loan: Loan, cash: Money, amount: Money, c: GameConfig = DEFAULT_CONFIG): boolean {
+  if (loan.kind === 'asset') return false
+  const step = repayStep(loan, c)
+  if (!isMoney(amount) || amount <= 0 || amount > loan.principal || amount > cash) return false
+  return amount % step === 0 || amount === loan.principal
+}
+
+/**
+ * Largest amount dispatch will accept for REPAY_LOAN on this loan:
+ * full principal when cash covers it, otherwise the greatest step multiple
+ * that fits in min(principal, cash). 0 if nothing can be repaid.
+ */
+export function maxRepayAmount(loan: Loan, cash: Money, c: GameConfig = DEFAULT_CONFIG): Money {
+  const cap = Math.min(loan.principal, Math.max(0, cash))
+  if (isValidRepayAmount(loan, cash, cap, c)) return cap
+  const step = repayStep(loan, c)
+  if (step <= 0) return 0
+  const floored = Math.floor(cap / step) * step
+  return isValidRepayAmount(loan, cash, floored, c) ? floored : 0
+}
+
+/** True iff TAKE_LOAN with this amount would pass amount/credit validation. */
+export function isValidBorrowAmount(s: GameState, amount: Money, c: GameConfig = DEFAULT_CONFIG): boolean {
+  return isMoney(amount) && amount > 0 && amount % c.personalLoan.step === 0 && amount <= availableCredit(s, c)
+}
+
 /** Largest personal loan (multiple of the step) available now. */
 export function maxBorrow(s: GameState, c: GameConfig = DEFAULT_CONFIG): Money {
-  return floorDiv(availableCredit(s, c), c.personalLoan.step) * c.personalLoan.step
+  const step = c.personalLoan.step
+  const floored = floorDiv(availableCredit(s, c), step) * step
+  return isValidBorrowAmount(s, floored, c) ? floored : 0
 }
 
 export function canBorrow(s: GameState, amount: Money = DEFAULT_CONFIG.personalLoan.step, c: GameConfig = DEFAULT_CONFIG): boolean {
-  return s.phase === 'action' && amount > 0 && amount % c.personalLoan.step === 0 && amount <= availableCredit(s, c)
+  return s.phase === 'action' && s.status.kind === 'playing' && isValidBorrowAmount(s, amount, c)
 }
 
 // --- prices -----------------------------------------------------------------
@@ -145,6 +187,30 @@ export function previewSettlement(s: GameState, c: GameConfig = DEFAULT_CONFIG):
   }
 }
 
+
+/** Why BUY_OFFER would be rejected, or undefined if it would succeed (ignoring phase). Shared with dispatch. */
+export function buyDisabledReason(s: GameState, offerIndex: number, c: GameConfig = DEFAULT_CONFIG): BuyPreview['disabledReason'] | 'bad_index' | undefined {
+  if (!Number.isInteger(offerIndex) || offerIndex < 0 || offerIndex >= s.market.offers.length) return 'bad_index'
+  const cardId = s.market.offers[offerIndex]
+  if (cardId === null) return 'sold_out'
+  const def = cardDef(cardId, c)
+  const { downPayment, loan } = buyPricing(s, def, c)
+  if (s.board.length >= s.boardSlots) return 'board_full'
+  if (def.unique && s.board.some((a) => a.cardId === cardId)) return 'unique_owned'
+  if (s.cash < downPayment) return 'insufficient_cash'
+  if (loan > availableCredit(s, c)) return 'credit_limit'
+  return undefined
+}
+
+/** Why SELL_ASSET would be rejected, or undefined if it would succeed (ignoring unknown uid / phase). */
+export function sellDisabledReason(s: GameState, uid: string, c: GameConfig = DEFAULT_CONFIG): 'not_found' | 'same_month' | 'insufficient_cash' | undefined {
+  const asset = s.board.find((x) => x.uid === uid)
+  if (!asset) return 'not_found'
+  if (asset.boughtTurn >= s.turn) return 'same_month'
+  if (s.cash + saleProceeds(s, asset, c) < 0) return 'insufficient_cash'
+  return undefined
+}
+
 export function previewBuy(s: GameState, offerIndex: number, c: GameConfig = DEFAULT_CONFIG): BuyPreview | null {
   if (offerIndex < 0 || offerIndex >= s.market.offers.length) return null
   const cardId = s.market.offers[offerIndex]
@@ -165,11 +231,8 @@ export function previewBuy(s: GameState, offerIndex: number, c: GameConfig = DEF
     board: [...s.board, { uid: '__preview', cardId, boughtTurn: s.turn, purchasePrice, loanId: loan > 0 ? '__previewLoan' : null }],
     loans: loan > 0 ? [...s.loans, { id: '__previewLoan', kind: 'asset', principal: loan, rateBp: c.assetLoanRateBp, assetUid: '__preview' }] : s.loans,
   }
-  let disabledReason: BuyPreview['disabledReason']
-  if (s.board.length >= s.boardSlots) disabledReason = 'board_full'
-  else if (def.unique && s.board.some((a) => a.cardId === cardId)) disabledReason = 'unique_owned'
-  else if (s.cash < downPayment) disabledReason = 'insufficient_cash'
-  else if (loan > availableCredit(s, c)) disabledReason = 'credit_limit'
+  const reason = buyDisabledReason(s, offerIndex, c)
+  const disabledReason: BuyPreview['disabledReason'] = reason === 'bad_index' ? 'sold_out' : reason
   return {
     offerIndex, cardId, purchasePrice, downPayment, loan,
     passiveBefore, passiveAfter: passiveIncome(hypo, c),
@@ -182,6 +245,11 @@ export function previewBuy(s: GameState, offerIndex: number, c: GameConfig = DEF
 
 export function rerollCost(s: GameState, c: GameConfig = DEFAULT_CONFIG): Money {
   return c.rerollBaseCost + c.rerollStepCost * s.market.rerollsThisTurn
+}
+
+/** Shared with dispatch: true iff the player can pay the current reroll price. */
+export function canAffordReroll(s: GameState, c: GameConfig = DEFAULT_CONFIG): boolean {
+  return s.cash >= rerollCost(s, c)
 }
 
 export function eventOptionEnabled(s: GameState, o: EventOption): boolean {
@@ -208,17 +276,17 @@ export function availableActions(s: GameState, c: GameConfig = DEFAULT_CONFIG): 
     sellable: action
       ? s.board.map((a) => {
           const proceeds = saleProceeds(s, a, c)
-          return { uid: a.uid, cardId: a.cardId, proceeds, enabled: a.boughtTurn < s.turn && s.cash + proceeds >= 0 }
+          return { uid: a.uid, cardId: a.cardId, proceeds, enabled: sellDisabledReason(s, a.uid, c) === undefined }
         })
       : [],
     canMove: action && s.board.length > 1,
     rerollCost: cost,
-    canReroll: action && s.cash >= cost,
+    canReroll: action && canAffordReroll(s, c),
     loan: { canBorrow: max >= c.personalLoan.step, maxBorrow: max, step: c.personalLoan.step },
     repayable: action
       ? s.loans
           .filter((l) => l.kind !== 'asset')
-          .map((l) => ({ loanId: l.id, kind: l.kind, maxRepay: Math.min(l.principal, Math.max(0, s.cash)) }))
+          .map((l) => ({ loanId: l.id, kind: l.kind, maxRepay: maxRepayAmount(l, s.cash, c) }))
           .filter((l) => l.maxRepay > 0)
       : [],
     canEndTurn: action,

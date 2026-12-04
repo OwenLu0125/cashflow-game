@@ -548,9 +548,8 @@ describe('UI 契約（續）：還款上限與事件選項', () => {
   }
   const avail = (s: QaState): Avail => (E.mod.availableActions as (x: QaState) => Avail)(s)
 
-  // CQ-002：availableActions.repayable[].maxRepay = min(本金, 現金) 可能不是合法還款額（須為 1000 的倍數或全額）。
-  // 引擎修好後移除 `.fails`，此測試應轉為通過。
-  it.fails('CQ-002：repayable.maxRepay 必須是引擎實際接受的還款額（1000 倍數或全額）', () => {
+  // CQ-002：fixed — maxRepay is now the largest amount dispatch accepts (step multiple or full principal).
+  it('CQ-002：repayable.maxRepay 必須是引擎實際接受的還款額（1000 倍數或全額）', () => {
     let checked = 0
     for (let seed = 0; seed < 120; seed++) {
       const s = playRandomGame(E, seed + 6000, { stopAtTurn: 3 + (seed % 18), maxActionsPerMonth: 5 }).final
