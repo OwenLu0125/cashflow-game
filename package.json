@@ -9,7 +9,9 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "test:qa": "vitest run --config tests/qa/vitest.config.ts",
+    "test:all": "npm test && npm run test:qa"
   },
   "dependencies": {
     "react": "^19.3.1",
