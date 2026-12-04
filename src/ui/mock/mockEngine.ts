@@ -14,12 +14,13 @@ import type {
   Economy,
   EventDef,
   GameAction,
-  GameConfig,
+  NewGameOptions,
+  DispatchResult,
   GameState,
   LogEntry,
   Loan,
   Money,
-  OwnedAsset,
+  Asset,
   Profession,
   SellPreview,
   SettlementBreakdown,
@@ -31,7 +32,7 @@ export const WIN_STREAK = 2
 export const BOARD_SLOTS = 5
 export const REROLL_STEP = 200
 export const LOAN_STEP = 1000
-const RATE_BP = { asset: 50, personal: 150, emergency: 300 } as const
+const RATE_BPS = { mortgage: 50, bank: 150, emergency: 300 } as const
 const BUY_PCT: Record<Economy, number> = { stable: 100, boom: 110, recession: 85 }
 const SELL_PCT: Record<Economy, number> = { stable: 100, boom: 110, recession: 80 }
 
@@ -128,78 +129,81 @@ function weighted<T>(items: T[], w: (t: T) => number, s: number): [T, number] {
 
 // ───────────────────────── selectors ─────────────────────────
 export const selectProfession = (s: GameState): Profession => PROFESSIONS.find((p) => p.id === s.professionId)!
-const loanInterest = (l: Loan) => Math.ceil((l.principal * l.rateBp) / 10000)
+export const loanInterest = (l: Loan) => Math.ceil((l.principal * l.monthlyRateBps) / 10000)
 export const selectInterest = (s: GameState): Money => s.loans.reduce((a, l) => a + loanInterest(l), 0)
 export const selectDebt = (s: GameState): Money => s.loans.reduce((a, l) => a + l.principal, 0)
 export const selectCreditLimit = (s: GameState): Money => 3 * s.salary + 3 * s.lastPassive
 export const selectCreditHeadroom = (s: GameState): Money => Math.max(0, selectCreditLimit(s) - selectDebt(s))
 export const selectRerollCost = (s: GameState): Money => REROLL_STEP * (s.market.rerollsThisTurn + 1)
 
-function boardExpenses(s: GameState, board: OwnedAsset[]): Money {
+function boardExpenses(s: GameState, board: Asset[]): Money {
   const lines = s.expenses.reduce((a, e) => a + e.amount, 0)
-  const cut = board.reduce((a, b) => a + (cardById(b.cardId).expenseCut ?? 0), 0)
+  const cut = board.reduce((a, b) => a + (cardById(b.templateId).expenseCut ?? 0), 0)
   return Math.max(s.expenseFloor, lines - cut)
 }
-export const selectExpenses = (s: GameState): Money => boardExpenses(s, s.board)
+export const selectExpenses = (s: GameState): Money => boardExpenses(s, s.assets)
 
 /** GAME_DESIGN §2 steps 1–3: left → right, +mult and ×mult in board order, floor at the end. */
-function computeBoard(s: GameState, board: OwnedAsset[], economy: Economy) {
+function computeBoard(s: GameState, board: Asset[], economy: Economy) {
   const prof = selectProfession(s)
   let base = 0
   let mult = 1000
   const lines = board.map((b) => {
-    const c = cardById(b.cardId)
+    const c = cardById(b.templateId)
     let cf = c.cashflow
     const ePct = c.economyCashflowPct?.[economy]
     if (ePct) cf = Math.floor((cf * ePct) / 100)
-    if (c.synergy) cf += c.synergy.amount * board.filter((o) => o.uid !== b.uid && cardById(o.cardId).tag === c.synergy!.tag).length
+    if (c.synergy) cf += c.synergy.amount * board.filter((o) => o.id !== b.id && cardById(o.templateId).tag === c.synergy!.tag).length
     if (c.tag === 'digital' && prof.digitalBonusPct) cf = Math.floor((cf * prof.digitalBonusPct) / 100)
     base += cf
     const multBefore = mult
     if (c.multAdd) mult += c.multAdd
     if (c.multMul) mult = Math.floor((mult * c.multMul) / 1000)
-    return { uid: b.uid, cardId: b.cardId, cardCashflow: cf, multBefore, multAfter: mult }
+    return { assetId: b.id, templateId: b.templateId, cardCashflow: cf, multBefore, multAfter: mult }
   })
   return { lines, base, mult, passive: Math.floor((base * mult) / 1000) }
 }
 
 /** What "end month" would settle right now (also drives the HUD 下月淨 preview). */
 export function selectSettlementPreview(s: GameState): SettlementBreakdown {
-  const { lines, base, mult, passive } = computeBoard(s, s.board, s.cycle.current)
+  const { lines, base, mult, passive } = computeBoard(s, s.assets, s.cycle.current)
+  const baselinePassive = computeBoard(s, s.assets, 'stable').passive
   const expenses = selectExpenses(s)
   const interest = selectInterest(s)
   const totalExpense = expenses + interest
   const eventCash = (s.event?.cashAtSettlement ?? 0)
-  return { lines, base, mult, passive, expenses, interest, totalExpense, salary: s.salary, eventCash, net: s.salary + passive - totalExpense + eventCash }
+  return { lines, base, mult, passive, baselinePassive, expenses, interest, totalExpense, salary: s.salary, eventCash, net: s.salary + passive - totalExpense + eventCash }
 }
 export const selectPassive = (s: GameState) => selectSettlementPreview(s).passive
 export const selectTotalExpense = (s: GameState) => selectSettlementPreview(s).totalExpense
-/** Passive / total expense in basis points (10000 = 100%). Not capped. */
+export const selectBaselinePassive = (s: GameState) => selectSettlementPreview(s).baselinePassive
+/** D-005: BASELINE (stable-economy) passive / total expense, basis points (10000 = 100%). Not capped. */
 export function selectEscapeProgressBp(s: GameState): number {
   const p = selectSettlementPreview(s)
-  return p.totalExpense <= 0 ? 10000 : Math.floor((p.passive * 10000) / p.totalExpense)
+  return p.totalExpense <= 0 ? 10000 : Math.floor((p.baselinePassive * 10000) / p.totalExpense)
 }
 
 function buyCost(s: GameState, c: CardDef) {
   const pct = c.ignoresEconomy ? 100 : BUY_PCT[s.cycle.current]
-  const total = Math.ceil((c.price * pct) / 100)
+  // PR #4: trade price = floor(price × economy%); down = ceil(price × economy% × down%); loan = trade − down
+  const trade = Math.floor((c.price * pct) / 100)
   const down = Math.ceil((c.price * pct * c.downPct) / 10000)
-  return { down, loan: total - down }
+  return { down, loan: Math.max(0, trade - down) }
 }
 
 export function selectSellPreview(s: GameState, uid: string): SellPreview {
-  const a = s.board.find((b) => b.uid === uid)
-  if (!a) return { uid, canSell: false, reason: '沒有這張資產', price: 0, loanPayoff: 0, net: 0 }
-  const c = cardById(a.cardId)
+  const a = s.assets.find((b) => b.id === uid)
+  if (!a) return { assetId: uid, canSell: false, reason: '沒有這張資產', price: 0, loanPayoff: 0, net: 0 }
+  const c = cardById(a.templateId)
   const pct = c.ignoresEconomy ? 100 : SELL_PCT[s.cycle.current]
   const price = Math.floor((c.price * 90 * pct) / 10000)
-  const loanPayoff = s.loans.find((l) => l.assetUid === uid)?.principal ?? 0
+  const loanPayoff = s.loans.find((l) => l.assetId === uid)?.principal ?? 0
   const net = price - loanPayoff
-  if (s.status.kind !== 'playing') return { uid, canSell: false, reason: '遊戲已結束', price, loanPayoff, net }
-  if (s.phase === 'event') return { uid, canSell: false, reason: '先處理本月事件', price, loanPayoff, net }
-  if (a.boughtTurn === s.turn) return { uid, canSell: false, reason: '購入當月不可賣', price, loanPayoff, net }
-  if (net < 0 && s.cash < -net) return { uid, canSell: false, reason: '現金不足以清償貸款', price, loanPayoff, net }
-  return { uid, canSell: true, price, loanPayoff, net }
+  if (s.status.kind !== 'playing') return { assetId: uid, canSell: false, reason: '遊戲已結束', price, loanPayoff, net }
+  if (s.phase === 'event') return { assetId: uid, canSell: false, reason: '先處理本月事件', price, loanPayoff, net }
+  if (a.acquiredTurn === s.turn) return { assetId: uid, canSell: false, reason: '購入當月不可賣', price, loanPayoff, net }
+  if (net < 0 && s.cash < -net) return { assetId: uid, canSell: false, reason: '現金不足以清償貸款', price, loanPayoff, net }
+  return { assetId: uid, canSell: true, price, loanPayoff, net }
 }
 
 export function selectBuyPreview(s: GameState, index: number, replaceUid?: string): BuyPreview | null {
@@ -208,7 +212,7 @@ export function selectBuyPreview(s: GameState, index: number, replaceUid?: strin
   const c = cardById(id)
   const before = selectSettlementPreview(s)
   const { down, loan } = buyCost(s, c)
-  const needsReplace = s.board.length >= s.boardSlots
+  const needsReplace = s.assets.length >= s.boardSlots
   let base = s
   let reason: string | undefined
   if (needsReplace && replaceUid) {
@@ -216,62 +220,65 @@ export function selectBuyPreview(s: GameState, index: number, replaceUid?: strin
     if (!sp.canSell) reason = sp.reason
     else base = applySell(s, replaceUid)
   }
-  const newUid = '__preview__'
-  const board = [...(needsReplace && replaceUid ? base.board : s.board), { uid: newUid, cardId: id, boughtTurn: s.turn }]
+  const board: Asset[] = [...(needsReplace && replaceUid ? base.assets : s.assets), { id: '__preview__', templateId: id, acquiredTurn: s.turn }]
   const after = computeBoard(base, board, base.cycle.current)
-  const newInterest = Math.ceil((loan * RATE_BP.asset) / 10000)
+  const baselineAfter = computeBoard(base, board, 'stable').passive
+  const newInterest = Math.ceil((loan * RATE_BPS.mortgage) / 10000)
   const totalAfter = boardExpenses(base, board) + selectInterest(base) + newInterest
   if (!reason) {
     if (s.status.kind !== 'playing') reason = '遊戲已結束'
     else if (s.phase === 'event') reason = '先處理本月事件'
     else if (needsReplace && !replaceUid) reason = '資產板已滿，選一張替換'
-    else if (c.unique && s.board.some((b) => b.cardId === id && b.uid !== replaceUid)) reason = '同名節流卡限持有 1 張'
+    else if (c.unique && s.assets.some((b) => b.templateId === id && b.id !== replaceUid)) reason = '同名節流卡限持有 1 張'
     else if (base.cash < down) reason = '現金不足'
     else if (loan > 0 && loan > selectCreditHeadroom(base)) reason = '信用額度不足'
   }
-  const pAfter = Math.floor(after.passive)
   return {
     index, card: c, canBuy: !reason, reason, needsReplace, downPayment: down, newLoan: loan, newInterest,
-    passiveBefore: before.passive, passiveAfter: pAfter, totalExpenseBefore: before.totalExpense, totalExpenseAfter: totalAfter,
-    progressBefore: before.totalExpense ? Math.floor((before.passive * 10000) / before.totalExpense) : 10000,
-    progressAfter: totalAfter ? Math.floor((pAfter * 10000) / totalAfter) : 10000,
+    passiveBefore: before.passive, passiveAfter: after.passive,
+    baselinePassiveBefore: before.baselinePassive, baselinePassiveAfter: baselineAfter,
+    totalExpenseBefore: before.totalExpense, totalExpenseAfter: totalAfter,
+    progressBefore: before.totalExpense ? Math.floor((before.baselinePassive * 10000) / before.totalExpense) : 10000,
+    progressAfter: totalAfter ? Math.floor((baselineAfter * 10000) / totalAfter) : 10000,
     effectiveCashflow: after.lines[after.lines.length - 1].cardCashflow,
   }
 }
 
 /** Personal / emergency loans can be repaid in 1,000 steps or in full. */
 export function selectRepayableLoans(s: GameState): Loan[] {
-  return s.loans.filter((l) => l.kind !== 'asset')
+  return s.loans.filter((l) => l.kind !== 'mortgage')
 }
 
 export function selectCanDispatch(s: GameState, a: GameAction): boolean {
   if (s.status.kind !== 'playing') return false
-  if (s.phase === 'event' && a.type !== 'resolveEvent') return false
+  if (a.turn !== s.turn) return false
+  if ('requestId' in a && a.requestId && s.processedRequestIds.includes(a.requestId)) return false
+  if (s.phase === 'event' && a.type !== 'RESOLVE_EVENT') return false
   switch (a.type) {
-    case 'resolveEvent': {
+    case 'RESOLVE_EVENT': {
       if (s.phase !== 'event' || !s.event) return false
-      if (s.event.eventId === 'E11' && a.choice === 'A' && s.board.length >= s.boardSlots) return false
-      if (s.event.eventId === 'E10' && a.choice === 'A' && s.cash < 1000) return false
+      if (s.event.eventId === 'E11' && a.optionId === 'A' && s.assets.length >= s.boardSlots) return false
+      if (s.event.eventId === 'E10' && a.optionId === 'A' && s.cash < 1000) return false
       return true
     }
-    case 'buyOffer':
-      return !!selectBuyPreview(s, a.index, a.replaceUid)?.canBuy
-    case 'sellAsset':
-      return selectSellPreview(s, a.uid).canSell
-    case 'moveAsset': {
-      const i = s.board.findIndex((b) => b.uid === a.uid)
-      return i >= 0 && a.toIndex >= 0 && a.toIndex < s.board.length && a.toIndex !== i
+    case 'BUY_OFFER':
+      return !!selectBuyPreview(s, a.index, a.replaceAssetId)?.canBuy
+    case 'SELL_ASSET':
+      return selectSellPreview(s, a.assetId).canSell
+    case 'MOVE_ASSET': {
+      const i = s.assets.findIndex((b) => b.id === a.assetId)
+      return i >= 0 && a.toIndex >= 0 && a.toIndex < s.assets.length && a.toIndex !== i
     }
-    case 'takeLoan':
+    case 'TAKE_LOAN':
       return a.amount > 0 && a.amount % LOAN_STEP === 0 && a.amount <= selectCreditHeadroom(s)
-    case 'repayLoan': {
+    case 'REPAY_LOAN': {
       const l = s.loans.find((x) => x.id === a.loanId)
-      if (!l || l.kind === 'asset' || a.amount <= 0 || a.amount > s.cash) return false
+      if (!l || l.kind === 'mortgage' || a.amount <= 0 || a.amount > s.cash) return false
       return a.amount === l.principal || (a.amount % LOAN_STEP === 0 && a.amount <= l.principal)
     }
-    case 'rerollMarket':
+    case 'REROLL_MARKET':
       return s.cash >= selectRerollCost(s)
-    case 'endTurn':
+    case 'SETTLE':
       return s.lastSettledTurn < s.turn
   }
 }
@@ -284,19 +291,22 @@ const fmt = (m: Money) => Math.abs(m).toLocaleString('en-US')
 
 function applySell(s: GameState, uid: string): GameState {
   const sp = selectSellPreview(s, uid)
+  const a = s.assets.find((b) => b.id === uid)!
   return {
     ...s,
     cash: s.cash + sp.net,
-    board: s.board.filter((b) => b.uid !== uid),
-    loans: s.loans.filter((l) => l.assetUid !== uid),
+    assets: s.assets.filter((b) => b.id !== uid),
+    loans: s.loans.filter((l) => l.assetId !== uid),
+    // PR #4: sold cards go to the discard pile (not back to this month's market)
+    market: { ...s.market, discard: [...s.market.discard, a.templateId] },
   }
 }
 
-function addPersonal(s: GameState, kind: 'personal' | 'emergency', amount: Money): GameState {
+function addPersonal(s: GameState, kind: 'bank' | 'emergency', amount: Money): GameState {
   const existing = s.loans.find((l) => l.kind === kind)
-  const loans = existing
+  const loans: Loan[] = existing
     ? s.loans.map((l) => (l === existing ? { ...l, principal: l.principal + amount } : l))
-    : [...s.loans, { id: kind, kind, principal: amount, rateBp: RATE_BP[kind] }]
+    : [...s.loans, { id: kind, kind, name: kind === 'bank' ? '信貸' : '緊急信貸', principal: amount, monthlyRateBps: RATE_BPS[kind], assetId: null }]
   return { ...s, cash: s.cash + amount, loans }
 }
 
@@ -306,18 +316,24 @@ function tierWeights(turn: number): [number, number, number] {
   return [15, 50, 35]
 }
 
-function drawMarket(s: GameState): GameState {
-  if (s.turn === 1) return { ...s, market: { offers: ['F2', 'B5', 'M1'], rerollsThisTurn: s.market.rerollsThisTurn } }
+/**
+ * Simplified deck: weighted draw by tier, excluding cards in this month's discard
+ * (sold / unbought / rerolled away). Real draw-pile + reshuffle is the engine's job.
+ */
+function drawMarket(s: GameState, tutorial: boolean): GameState {
+  if (tutorial) return { ...s, market: { ...s.market, offers: ['F2', 'B5', 'M1'] } }
   const w = tierWeights(s.turn)
-  let rng = s.rng
+  let rng = s.rngState
   const offers: string[] = []
+  const excluded = new Set(s.market.discard)
   while (offers.length < 3) {
-    const pool = MARKET_POOL.filter((c) => !offers.includes(c.id))
-    const [c, ns] = weighted(pool, (x) => w[x.tier - 1] / MARKET_POOL.filter((y) => y.tier === x.tier).length, rng)
+    let pool = MARKET_POOL.filter((c) => !offers.includes(c.id) && !excluded.has(c.id) && w[c.tier - 1] > 0)
+    if (!pool.length) pool = MARKET_POOL.filter((c) => !offers.includes(c.id)) // "reshuffle"
+    const [c, ns] = weighted(pool, (x) => Math.max(1, w[x.tier - 1]) / MARKET_POOL.filter((y) => y.tier === x.tier).length, rng)
     rng = ns
     offers.push(c.id)
   }
-  return { ...s, rng, market: { offers, rerollsThisTurn: s.market.rerollsThisTurn } }
+  return { ...s, rngState: rng, market: { ...s.market, offers } }
 }
 
 function nextEconomy(current: Economy, monthsInState: number, s: number): [Economy, number] {
@@ -327,9 +343,7 @@ function nextEconomy(current: Economy, monthsInState: number, s: number): [Econo
   return [r < 0.5 ? 'stable' : current, ns]
 }
 
-function hasTag(s: GameState, tag: CardTag) {
-  return s.board.some((b) => cardById(b.cardId).tag === tag)
-}
+const hasTag = (s: GameState, tag: CardTag) => s.assets.some((b) => cardById(b.templateId).tag === tag)
 
 function drawEvent(s: GameState): GameState {
   if (s.turn < 2) return { ...s, event: null, phase: 'action' }
@@ -340,8 +354,8 @@ function drawEvent(s: GameState): GameState {
     if (e.id === 'E12') return s.lastPassive >= 2000
     return true
   })
-  const [e, rng] = weighted(ok, (x) => x.weight, s.rng)
-  let next: GameState = { ...s, rng }
+  const [e, rngState] = weighted(ok, (x) => x.weight, s.rngState)
+  let next: GameState = { ...s, rngState }
   let cashAtSettlement = 0
   let outcome = e.text
   switch (e.id) {
@@ -356,15 +370,15 @@ function drawEvent(s: GameState): GameState {
     case 'E04': cashAtSettlement = -500; outcome = '結算時 −500'; break
     case 'E05': cashAtSettlement = -600; outcome = '結算時 −600'; break
     case 'E06': {
-      const bike = s.board.find((b) => b.cardId === 'F1')
+      const bike = s.assets.find((b) => b.templateId === 'F1')
       if (bike) {
-        next = { ...next, board: s.board.filter((b) => b !== bike) }
+        next = { ...next, assets: s.assets.filter((b) => b !== bike) }
         outcome = '失去「二手機車」卡'
       } else { cashAtSettlement = -800; outcome = '結算時 −800' }
       break
     }
     case 'E07': {
-      const n = s.board.filter((b) => cardById(b.cardId).tag === 'property').length
+      const n = s.assets.filter((b) => cardById(b.templateId).tag === 'property').length
       cashAtSettlement = -300 * n
       outcome = `${n} 張房產，結算時 −${fmt(300 * n)}`
       break
@@ -378,27 +392,34 @@ function drawEvent(s: GameState): GameState {
 }
 
 function startMonth(s: GameState): GameState {
-  let next = { ...s, market: { offers: s.market.offers, rerollsThisTurn: 0 } }
+  let next: GameState = { ...s, processedRequestIds: [], market: { offers: [], rerollsThisTurn: 0, discard: [] } }
   if (s.turn > 1) {
     const current = s.cycle.next
     const monthsInState = current === s.cycle.current ? s.cycle.monthsInState + 1 : 1
-    const [nextEco, rng] = nextEconomy(current, monthsInState, next.rng)
-    next = { ...next, rng, cycle: { current, next: nextEco, monthsInState } }
+    const [nextEco, rngState] = nextEconomy(current, monthsInState, next.rngState)
+    next = { ...next, rngState, cycle: { current, next: nextEco, monthsInState } }
   }
-  next = drawMarket(next)
+  next = drawMarket(next, s.turn === 1)
   return drawEvent(next)
 }
 
+function seedToState(seed: number | string): number {
+  if (typeof seed === 'number') return seed | 0
+  let h = 2166136261
+  for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619)
+  return h | 0
+}
+
 // ───────────────────────── public api ─────────────────────────
-export function createGame(seed: number, config: GameConfig): GameState {
-  const prof = PROFESSIONS.find((p) => p.id === config.professionId) ?? PROFESSIONS[0]
+export function newGame(seed: number | string, options: NewGameOptions = {}): GameState {
+  const prof = PROFESSIONS.find((p) => p.id === options.professionId) ?? PROFESSIONS[0]
   const startExp = prof.expenses.reduce((a, e) => a + e.amount, 0)
-  const [nextEco, rng] = nextEconomy('stable', 1, seed | 0)
+  const [nextEco, rngState] = nextEconomy('stable', 1, seedToState(seed))
   const s: GameState = {
     seed,
-    rng,
+    rngState,
     turn: 1,
-    maxTurns: config.maxTurns ?? MAX_TURNS,
+    maxTurns: options.maxTurns ?? MAX_TURNS,
     status: { kind: 'playing' },
     phase: 'action',
     professionId: prof.id,
@@ -407,15 +428,16 @@ export function createGame(seed: number, config: GameConfig): GameState {
     expenseFloor: Math.floor((startExp * 60) / 100),
     cash: prof.startingCash,
     loans: [],
-    board: [],
+    assets: [],
     boardSlots: BOARD_SLOTS,
-    market: { offers: [], rerollsThisTurn: 0 },
+    market: { offers: [], rerollsThisTurn: 0, discard: [] },
     cycle: { current: 'stable', next: nextEco, monthsInState: 1 },
     event: null,
     pendingStake: 0,
     winStreak: 0,
     lastPassive: 0,
     lastSettledTurn: 0,
+    processedRequestIds: [],
     lastSettlement: null,
     log: [],
     nextId: 1,
@@ -423,71 +445,88 @@ export function createGame(seed: number, config: GameConfig): GameState {
   return log(startMonth(s), 'neutral', `${prof.name}的第一個月。讓被動收入追上總支出！`)
 }
 
+/** engine-v0-style: illegal / wrong-turn / duplicate actions return the same state reference + error. */
+export function dispatch(s: GameState, a: GameAction): DispatchResult {
+  if (s.status.kind !== 'playing') return { state: s, error: { code: 'GAME_OVER', message: 'game over' } }
+  if (a.turn !== s.turn) return { state: s, error: { code: 'WRONG_TURN', message: `action for turn ${a.turn}, state is ${s.turn}` } }
+  if ('requestId' in a && a.requestId && s.processedRequestIds.includes(a.requestId)) return { state: s, error: { code: 'DUPLICATE_REQUEST', message: a.requestId } }
+  if (s.phase === 'event' && a.type !== 'RESOLVE_EVENT') return { state: s, error: { code: 'WRONG_PHASE', message: 'resolve the event first' } }
+  if (!selectCanDispatch(s, a)) return { state: s, error: { code: 'INVALID_ACTION', message: a.type } }
+  const next = apply(s, a)
+  if ('requestId' in a && a.requestId && next.turn === s.turn) return { state: { ...next, processedRequestIds: [...next.processedRequestIds, a.requestId] } }
+  return { state: next }
+}
+
 export function step(s: GameState, a: GameAction): GameState {
-  if (!selectCanDispatch(s, a)) return s
+  return dispatch(s, a).state
+}
+
+function apply(s: GameState, a: GameAction): GameState {
   switch (a.type) {
-    case 'resolveEvent': {
+    case 'RESOLVE_EVENT': {
       const ev = s.event!
       let next: GameState = s
       let cashAtSettlement = 0
       let outcome = ''
       if (ev.eventId === 'E09') {
-        if (a.choice === 'A') {
+        if (a.optionId === 'A') {
           next = { ...s, expenses: [...s.expenses, { id: `rent-up-${s.nextId}`, label: '房東漲租', amount: 150 }] }
           outcome = '支出 +150（永久）'
         } else { cashAtSettlement = -1200; outcome = '搬家，結算時 −1,200' }
       } else if (ev.eventId === 'E10') {
-        if (a.choice === 'A') { cashAtSettlement = -1000; next = { ...s, pendingStake: 1000 }; outcome = '投入 1,000，下月揭曉' }
+        if (a.optionId === 'A') { cashAtSettlement = -1000; next = { ...s, pendingStake: 1000 }; outcome = '投入 1,000，下月揭曉' }
         else outcome = '不投，冷眼旁觀'
       } else if (ev.eventId === 'E11') {
-        if (a.choice === 'A') { next = { ...s, board: [...s.board, { uid: `u${s.nextId}`, cardId: 'X1', boughtTurn: s.turn }] }; outcome = '獲得「老家車庫」' }
+        if (a.optionId === 'A') { next = { ...s, assets: [...s.assets, { id: `u${s.nextId}`, templateId: 'X1', acquiredTurn: s.turn }] }; outcome = '獲得「老家車庫」' }
         else outcome = '婉拒了'
       }
-      next = { ...next, phase: 'action', event: { ...ev, choice: a.choice, cashAtSettlement, outcome } }
+      next = { ...next, phase: 'action', event: { ...ev, choice: a.optionId, cashAtSettlement, outcome } }
       return log(next, 'neutral', `${eventById(ev.eventId).name}：${outcome}`)
     }
-    case 'buyOffer': {
-      const pv = selectBuyPreview(s, a.index, a.replaceUid)!
-      let next = a.replaceUid ? applySell(s, a.replaceUid) : s
-      const uid = `u${s.nextId}`
-      const loans: Loan[] = pv.newLoan > 0 ? [...next.loans, { id: `loan-${uid}`, kind: 'asset', principal: pv.newLoan, rateBp: RATE_BP.asset, assetUid: uid }] : next.loans
+    case 'BUY_OFFER': {
+      const pv = selectBuyPreview(s, a.index, a.replaceAssetId)!
+      let next = a.replaceAssetId ? applySell(s, a.replaceAssetId) : s
+      const id = `u${s.nextId}`
+      const loans: Loan[] = pv.newLoan > 0
+        ? [...next.loans, { id: `loan-${id}`, kind: 'mortgage', name: `${pv.card.name}貸款`, principal: pv.newLoan, monthlyRateBps: RATE_BPS.mortgage, assetId: id }]
+        : next.loans
       const offers = next.market.offers.map((o, i) => (i === a.index ? null : o))
-      next = { ...next, cash: next.cash - pv.downPayment, loans, board: [...next.board, { uid, cardId: pv.card.id, boughtTurn: s.turn }], market: { ...next.market, offers } }
+      next = { ...next, cash: next.cash - pv.downPayment, loans, assets: [...next.assets, { id, templateId: pv.card.id, acquiredTurn: s.turn }], market: { ...next.market, offers } }
       return log(next, 'good', `買入「${pv.card.name}」，頭期 ${fmt(pv.downPayment)}${pv.newLoan ? `，貸款 ${fmt(pv.newLoan)}` : ''}`)
     }
-    case 'sellAsset': {
-      const sp = selectSellPreview(s, a.uid)
-      const name = cardById(s.board.find((b) => b.uid === a.uid)!.cardId).name
-      return log(applySell(s, a.uid), sp.net >= 0 ? 'good' : 'bad', `賣出「${name}」，入帳 ${sp.net >= 0 ? '+' : '−'}${fmt(sp.net)}`)
+    case 'SELL_ASSET': {
+      const sp = selectSellPreview(s, a.assetId)
+      const name = cardById(s.assets.find((b) => b.id === a.assetId)!.templateId).name
+      return log(applySell(s, a.assetId), sp.net >= 0 ? 'good' : 'bad', `賣出「${name}」，入帳 ${sp.net >= 0 ? '+' : '−'}${fmt(sp.net)}`)
     }
-    case 'moveAsset': {
-      const board = [...s.board]
-      const i = board.findIndex((b) => b.uid === a.uid)
-      const [item] = board.splice(i, 1)
-      board.splice(a.toIndex, 0, item)
-      return { ...s, board }
+    case 'MOVE_ASSET': {
+      const assets = [...s.assets]
+      const i = assets.findIndex((b) => b.id === a.assetId)
+      const [item] = assets.splice(i, 1)
+      assets.splice(a.toIndex, 0, item)
+      return { ...s, assets }
     }
-    case 'takeLoan':
-      return log(addPersonal(s, 'personal', a.amount), 'neutral', `借信貸 ${fmt(a.amount)}（月利率 1.5%）`)
-    case 'repayLoan': {
+    case 'TAKE_LOAN':
+      return log(addPersonal(s, 'bank', a.amount), 'neutral', `借信貸 ${fmt(a.amount)}（月利率 1.5%）`)
+    case 'REPAY_LOAN': {
       const loans = s.loans.map((l) => (l.id === a.loanId ? { ...l, principal: l.principal - a.amount } : l)).filter((l) => l.principal > 0)
       return log({ ...s, cash: s.cash - a.amount, loans }, 'good', `還款 ${fmt(a.amount)}`)
     }
-    case 'rerollMarket': {
+    case 'REROLL_MARKET': {
       const cost = selectRerollCost(s)
-      const paid = { ...s, cash: s.cash - cost, market: { ...s.market, rerollsThisTurn: s.market.rerollsThisTurn + 1 } }
-      // Month 1 has a fixed tutorial market; rerolling draws from the normal pool.
-      const drawn = drawMarket({ ...paid, turn: Math.max(2, s.turn) })
-      return log({ ...drawn, turn: s.turn }, 'neutral', `重抽市場 −${fmt(cost)}`)
+      const shown = s.market.offers.filter((o): o is string => !!o)
+      const paid: GameState = { ...s, cash: s.cash - cost, market: { ...s.market, rerollsThisTurn: s.market.rerollsThisTurn + 1, discard: [...s.market.discard, ...shown] } }
+      // Month 1's market is a fixed tutorial set; rerolls draw from the month-1 tier table.
+      return log(drawMarket(paid, false), 'neutral', `重抽市場 −${fmt(cost)}`)
     }
-    case 'endTurn': {
+    case 'SETTLE': {
       const pv = selectSettlementPreview(s)
       let next: GameState = s
       let stakeReturn = 0
       if (s.pendingStake > 0) {
-        const [r, rng] = rand(s.rng)
+        const [r, rngState] = rand(s.rngState)
         stakeReturn = [0, 500, 2000, 3000][Math.floor(r * 4)]
-        next = { ...next, rng, pendingStake: 0 }
+        next = { ...next, rngState, pendingStake: 0 }
       }
       const eventCash = pv.eventCash + stakeReturn
       const net = pv.salary + pv.passive - pv.totalExpense + eventCash
@@ -500,14 +539,16 @@ export function step(s: GameState, a: GameAction): GameState {
         if (need <= selectCreditHeadroom(next)) {
           emergencyLoan = need
           next = addPersonal(next, 'emergency', need)
-        } else status = { kind: 'lost', reason: 'bankrupt' }
+        } else status = { kind: 'lost', turn: s.turn, reason: 'bankrupt' }
       }
-      const winStreak = pv.passive >= pv.totalExpense ? s.winStreak + 1 : 0
-      if (status.kind === 'playing' && winStreak >= WIN_STREAK) status = { kind: 'won', turn: s.turn }
-      if (status.kind === 'playing' && s.turn >= s.maxTurns) status = { kind: 'lost', reason: 'timeout' }
+      // D-005: win check uses baseline (stable-economy) passive, not the boom/recession-modified one.
+      const winStreak = pv.baselinePassive >= pv.totalExpense ? s.winStreak + 1 : 0
+      if (status.kind === 'playing' && winStreak >= WIN_STREAK) status = { kind: 'won', turn: s.turn, reason: 'passive_income_covers_expenses' }
+      if (status.kind === 'playing' && s.turn >= s.maxTurns) status = { kind: 'lost', turn: s.turn, reason: 'out_of_time' }
       next = {
         ...next,
         status,
+        phase: status.kind === 'playing' ? next.phase : 'ended',
         winStreak,
         lastPassive: pv.passive,
         lastSettledTurn: s.turn,
@@ -517,7 +558,7 @@ export function step(s: GameState, a: GameAction): GameState {
       if (emergencyLoan) next = log(next, 'bad', `現金見底，自動借緊急信貸 ${fmt(emergencyLoan)}（月利率 3%）`)
       if (status.kind === 'won') return log(next, 'good', '你已脫離老鼠賽跑！')
       if (status.kind === 'lost') return log(next, 'bad', status.reason === 'bankrupt' ? '破產：信用額度不足以補足現金。' : '時間到：24 個月內未能脫離。')
-      if (winStreak > 0) next = log(next, 'good', `被動收入 ≥ 總支出！勝利燈 ${winStreak}/${WIN_STREAK}`)
+      if (winStreak > 0) next = log(next, 'good', `基準被動收入 ≥ 總支出！勝利燈 ${winStreak}/${WIN_STREAK}`)
       return startMonth({ ...next, turn: s.turn + 1, event: null })
     }
   }
