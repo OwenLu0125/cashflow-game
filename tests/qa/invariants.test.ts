@@ -130,7 +130,8 @@ describe('B-5：同一個月內任何非結束回合的行動序列，不可讓�
             throw new Error(`引擎接受了未預期的動作 ${a.type}`)
         }
         // 信用額度：增加負債的動作之後，負債合計不得超過額度（GD L47）
-        if (a.type === 'BUY_OFFER' || a.type === 'TAKE_LOAN') {
+        // （D-006：緊急信貸只檢查「結算前」額度，之後被動收入下降會讓既有負債暫時高於額度，所以只檢查「新增負債」的動作。）
+        if ((a.type === 'BUY_OFFER' || a.type === 'TAKE_LOAN') && dDebt > 0) {
           expect(totalDebt(s), `${tag} 超過信用額度`).toBeLessThanOrEqual(creditLimit(s.salary, s.lastSettledPassive))
         }
       }
@@ -313,11 +314,12 @@ describe('結算數字 vs oracle（隨機遊玩 240 局 × 每月）', () => {
         expect(post.winStreak, `${tag} streak`).toBe(o.winStreak)
         expect(post.status.kind, `${tag} status`).toBe(o.status.kind)
         if (o.status.kind === 'lost') expect(post.status.reason, tag).toBe(o.status.reason)
-        // 事件金額上限 B-7（以淨額計）：一次性金額不超過 1×薪資
-        expect(Math.abs(pre.event?.cash ?? 0), `${tag} 事件一次性金額 vs 薪資`).toBeLessThanOrEqual(pre.salary)
+        // 事件金額上限 B-7（D-006）：一次性毛額 ≤ 最低薪資職業的月薪（2,350）
+        expect(Math.abs(pre.event?.cash ?? 0), `${tag} 事件一次性金額 vs 薪資`).toBeLessThanOrEqual(2350)
+        expect(rep.payout, `${tag} 延遲返還毛額 vs B-7`).toBeLessThanOrEqual(2350)
         if (o.emergencyLoan > 0) emergencies++
-        // 延遲返還只可能是 BALANCE L100 的四個值
-        expect([0, 500, 2000, 3000]).toContain(rep.payout)
+        // 延遲返還只可能是 BALANCE §4 E10 的四個值（0／500／1,500／2,300）
+        expect([0, 500, 1500, 2300]).toContain(rep.payout)
       }
     }
     expect(finished).toBe(240)

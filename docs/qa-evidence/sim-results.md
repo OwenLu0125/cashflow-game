@@ -4,33 +4,43 @@
 
 | 策略 | 職業 | 局數 | 勝率 | 勝 | timeout | bankrupt | 勝利月份（平均 / 中位） | 平均結束月 | 最高現金 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| endTurnOnly | nurse | 1000 | 0.0% | 0 | 1000 | 0 | — | 24.0 | 73,690 |
-| endTurnOnly | rider | 1000 | 0.0% | 0 | 1000 | 0 | — | 24.0 | 40,700 |
-| endTurnOnly | engineer | 1000 | 0.0% | 0 | 1000 | 0 | — | 24.0 | 110,510 |
-| endTurnOnlyFirst | nurse | 1000 | 0.0% | 0 | 1000 | 0 | — | 24.0 | 78,930 |
-| endTurnOnlyFirst | rider | 1000 | 0.0% | 0 | 1000 | 0 | — | 24.0 | 41,380 |
-| endTurnOnlyFirst | engineer | 1000 | 0.0% | 0 | 1000 | 0 | — | 24.0 | 105,450 |
-| randomBal6 | nurse | 1000 | 12.0% | 120 | 880 | 0 | 19.9 / 20 | 23.5 | 69,826 |
-| randomBal6 | rider | 1000 | 19.3% | 193 | 807 | 0 | 21.2 / 22 | 23.5 | 39,645 |
-| randomBal6 | engineer | 1000 | 6.4% | 64 | 936 | 0 | 20.2 / 21 | 23.8 | 113,571 |
-| randomLegal | nurse | 1000 | 1.2% | 12 | 988 | 0 | 20.4 / 21 | 24.0 | 87,727 |
-| randomLegal | rider | 1000 | 1.5% | 15 | 985 | 0 | 20.7 / 21 | 24.0 | 57,285 |
-| randomLegal | engineer | 1000 | 0.6% | 6 | 994 | 0 | 19.2 / 19 | 24.0 | 117,802 |
-| reasonable | nurse | 1000 | 100.0% | 1000 | 0 | 0 | 15.2 / 15 | 15.2 | 35,447 |
-| reasonable | rider | 1000 | 93.8% | 938 | 62 | 0 | 18.7 / 19 | 19.1 | 22,265 |
-| reasonable | engineer | 1000 | 100.0% | 1000 | 0 | 0 | 12.8 / 13 | 12.8 | 47,618 |
-| arbitrage | nurse | 1000 | 88.0% | 880 | 120 | 0 | 17.1 / 17 | 17.9 | 71,244 |
-| arbitrage | rider | 1000 | 75.1% | 751 | 249 | 0 | 19.3 / 19 | 20.5 | 37,114 |
-| arbitrage | engineer | 1000 | 87.8% | 878 | 122 | 0 | 16.3 / 16 | 17.2 | 103,260 |
-| reckless | nurse | 1000 | 0.0% | 0 | 1000 | 0 | — | 24.0 | 9,937 |
-| reckless | rider | 1000 | 0.0% | 0 | 973 | 27 | — | 23.6 | 6,616 |
-| reckless | engineer | 1000 | 0.0% | 0 | 1000 | 0 | — | 24.0 | 13,766 |
+| endTurnOnly | nurse | 1000 | 0.0% | 0 | 758 | 242 | — | 21.7 | 27,610 |
+| endTurnOnly | rider | 1000 | 0.0% | 0 | 665 | 335 | — | 19.9 | 26,350 |
+| endTurnOnly | engineer | 1000 | 0.0% | 0 | 822 | 178 | — | 22.4 | 34,900 |
+| endTurnOnlyFirst | nurse | 1000 | 0.0% | 0 | 809 | 191 | — | 22.4 | 31,780 |
+| endTurnOnlyFirst | rider | 1000 | 0.0% | 0 | 749 | 251 | — | 21.4 | 27,480 |
+| endTurnOnlyFirst | engineer | 1000 | 0.0% | 0 | 867 | 133 | — | 23.0 | 33,880 |
+| randomBal6 | nurse | 1000 | 4.7% | 47 | 771 | 182 | 21.1 / 22 | 21.5 | 37,556 |
+| randomBal6 | rider | 1000 | 12.7% | 127 | 638 | 235 | 20.4 / 21 | 20.4 | 28,572 |
+| randomBal6 | engineer | 1000 | 2.7% | 27 | 861 | 112 | 21.0 / 21 | 22.7 | 39,219 |
+| randomLegal | nurse | 1000 | 0.0% | 0 | 525 | 475 | — | 19.1 | 31,070 |
+| randomLegal | rider | 1000 | 0.3% | 3 | 420 | 577 | 22.3 / 23 | 16.4 | 24,974 |
+| randomLegal | engineer | 1000 | 0.1% | 1 | 642 | 357 | 22.0 / 22 | 20.4 | 31,769 |
+| reasonable | nurse | 1000 | 63.7% | 637 | 238 | 125 | 18.8 / 19 | 18.5 | 19,479 |
+| reasonable | rider | 1000 | 58.6% | 586 | 199 | 215 | 17.5 / 17 | 16.7 | 18,008 |
+| reasonable | engineer | 1000 | 66.6% | 666 | 262 | 72 | 19.6 / 20 | 19.9 | 25,131 |
+| arbitrage | nurse | 1000 | 47.7% | 477 | 389 | 134 | 19.7 / 20 | 19.5 | 37,782 |
+| arbitrage | rider | 1000 | 50.3% | 503 | 280 | 217 | 17.9 / 18 | 17.2 | 24,584 |
+| arbitrage | engineer | 1000 | 47.1% | 471 | 444 | 85 | 20.1 / 20 | 20.7 | 45,219 |
+| reckless | nurse | 1000 | 0.0% | 0 | 117 | 883 | — | 5.7 | 4,989 |
+| reckless | rider | 1000 | 0.0% | 0 | 106 | 894 | — | 5.5 | 5,085 |
+| reckless | engineer | 1000 | 0.0% | 0 | 244 | 756 | — | 8.8 | 5,616 |
 
 三職業平均勝率：
-- endTurnOnly: 0.0%（bankrupt 合計 0）
-- endTurnOnlyFirst: 0.0%（bankrupt 合計 0）
-- randomBal6: 12.6%（bankrupt 合計 0）
-- randomLegal: 1.1%（bankrupt 合計 0）
-- reasonable: 97.9%（bankrupt 合計 0）
-- arbitrage: 83.6%（bankrupt 合計 0）
-- reckless: 0.0%（bankrupt 合計 27）
+- endTurnOnly: 0.0%（bankrupt 合計 755）
+- endTurnOnlyFirst: 0.0%（bankrupt 合計 575）
+- randomBal6: 6.7%（bankrupt 合計 529）
+- randomLegal: 0.1%（bankrupt 合計 1409）
+- reasonable: 63.0%（bankrupt 合計 412）
+- arbitrage: 48.4%（bankrupt 合計 436）
+- reckless: 0.0%（bankrupt 合計 2533）
+
+## 補充：破產率 95% 信賴區間（Wilson；QA 貪婪 bot `reasonable`）
+
+| 職業 | 局數 | 勝率（95% CI） | 破產 | 破產率（95% CI） |
+| --- | --- | --- | --- | --- |
+| nurse | 3,000 | 63.2%（61.5–64.9） | 397 | 13.2%（12.1–14.5） |
+| rider | 5,000 | 58.5%（57.1–59.8） | 1,089 | 21.8%（20.7–22.9） |
+| engineer | 3,000 | 66.8%（65.1–68.4） | 199 | 6.6%（5.8–7.6） |
+
+對照：引擎自測「rider 破產 22.0%／1,000 局」的 Wilson 95% CI 約為 19.5–24.7%；同樣只用 1,000 局時 QA 貪婪 bot 為 21.5%（19.1–24.2%）。1,000 局的抽樣誤差約 ±2.6 點，所以「22.0%」與「≤ 22%」在統計上無法區分；5,000 局的 QA 估計為 21.8%，上緣 22.9% 略超過上限。
