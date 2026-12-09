@@ -121,18 +121,24 @@ for (const { name, viewport, mobile } of layouts) {
     } else {
       test('end-turn clicks during the desktop settlement animation advance only once', async ({ page }) => {
         // This seed leaves months 2–5 free of choices that could mask extra settlements.
+        await page.clock.install({ time: 0 })
         await startGame(page, 'rider', { defaultAnimation: true, gameRandom: 0 })
-        await page.waitForTimeout(800)
+        await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 100))
+        await page.clock.runFor(800)
         const { x, y } = await center(page.getByTestId('btn-end-turn'))
         const before = await hudNumber(page, 'turn')
+        const strip = page.getByTestId('settlement')
         await page.mouse.click(x, y)
-        await expect(page.getByTestId('settlement')).toBeVisible()
-        expect(await hudNumber(page, 'turn')).toBe(before + 1)
+        await expect(strip).toBeVisible()
+        await expect(strip).toHaveAttribute('data-final', 'false')
+        expect(await hudNumber(page, 'turn')).toBe(before)
         for (let click = 0; click < 3; click++) {
-          await page.waitForTimeout(150)
+          await page.clock.runFor(150)
           await page.mouse.click(x, y)
         }
-        await page.waitForTimeout(300)
+        await expect(strip).toHaveAttribute('data-final', 'true')
+        expect(await hudNumber(page, 'turn')).toBe(before + 1)
+        await dismissSettlement(page)
         expect(await hudNumber(page, 'turn')).toBe(before + 1)
       })
 
