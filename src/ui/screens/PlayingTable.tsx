@@ -1,33 +1,36 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useReducedMotion } from 'motion/react'
 import type { BuyPreview } from '../game/engine'
 import type { GameActions, GameView } from '../game/useGame'
 import { useHotkeys } from '../hooks/useHotkeys'
 import { useMediaQuery } from '../hooks/useMediaQuery'
+import { useSettlementPlayback } from '../hooks/useSettlementPlayback'
 import { AssetBoard } from '../components/AssetBoard'
 import { BottomBar } from '../components/BottomBar'
 import { BreakFreeBar } from '../components/BreakFreeBar'
 import { Drawer } from '../components/Drawer'
 import { EventPanel } from '../components/EventPanel'
 import { EventTape } from '../components/EventTape'
-import { GameButton } from '../components/GameButton'
 import { HintBubble } from '../components/HintBubble'
 import { EconomyCard, Hud } from '../components/Hud'
 import { LoanSheet } from '../components/LoanSheet'
 import { Market } from '../components/Market'
-import { OfferPreview } from '../components/MarketCard'
+import { OfferActions, OfferPreview } from '../components/MarketCard'
 import { PurchaseFly } from '../components/PurchaseFly'
-import { SettlementShow } from '../components/SettlementShow'
+import { FlyingIncome, SettlementShow } from '../components/SettlementShow'
 import { DesktopTable } from './DesktopTable'
 import { MobileTable } from './MobileTable'
 
-export function PlayingTable({ view, actions, preview, onboarding, speed, cycleSpeed }: {
+const END_TURN_COOLDOWN_MS = 450
+
+export function PlayingTable({ view, actions, preview, onboarding, speed, cycleSpeed, onSettlementDismiss }: {
   view: GameView
   actions: GameActions
   preview: (index: number, assetId: string) => BuyPreview | null
   onboarding: boolean
   speed: number
   cycleSpeed: () => void
+  onSettlementDismiss?: () => void
 }) {
   const mobile = useMediaQuery()
   const reduced = useReducedMotion()
@@ -37,27 +40,51 @@ export function PlayingTable({ view, actions, preview, onboarding, speed, cycleS
   const [replacing, setReplacing] = useState<number | null>(null)
   const [sheet, setSheet] = useState<'loans' | 'offer' | null>(null)
   const [hint, setHint] = useState(0)
-  const [activeAsset, setActiveAsset] = useState<string | null>(null)
-  const [showTaps, setShowTaps] = useState(0)
   const [purchase, setPurchase] = useState<{ offer: BuyPreview; from?: DOMRect; previous: string[] } | null>(null)
+  const [endTurnCoolingDown, setEndTurnCoolingDown] = useState(false)
+  const endTurnTimer = useRef<number | undefined>(undefined)
+  const tally = useRef<HTMLSpanElement>(null)
+  const progressMeter = useRef<HTMLDivElement>(null)
+  const playback = useSettlementPlayback(view.lastSettlement, speed, instant, onSettlementDismiss)
+  const settling = playback.visible && !playback.final
   const pending = view.event?.def.kind === 'choice' && view.event.choice === null
   const purchased = purchase && view.board.find(({ id }) => !purchase.previous.includes(id))
 
+  useEffect(() => () => window.clearTimeout(endTurnTimer.current), [])
+
+  function lockEndTurn() {
+    window.clearTimeout(endTurnTimer.current)
+    setEndTurnCoolingDown(true)
+    endTurnTimer.current = window.setTimeout(() => setEndTurnCoolingDown(false), END_TURN_COOLDOWN_MS)
+  }
+  function closeSheet() {
+    lockEndTurn()
+    setSheet(null)
+    setSelected(null)
+  }
+  function advanceSettlement() {
+    if (settling) lockEndTurn()
+    playback.advance()
+  }
   function dismissHint() { setHint((step) => Math.min(3, step + 1)) }
-  function act(action: () => void) { dismissHint(); action() }
+  function act(action: () => void) {
+    if (settling) return
+    dismissHint()
+    action()
+  }
   function selectOffer(index: number) {
-    if (!view.offers[index]) return
+    if (settling || !view.offers[index]) return
     setSelected(index)
     if (mobile) { setTab('market'); setSheet('offer') }
   }
   function buy(index: number, assetId?: string) {
+    if (settling) return
     const offer = assetId ? preview(index, assetId) : view.offers[index]
     if (!offer) return
     if (!assetId && offer.needsReplace) {
-      if (view.settleBlockedReason) return
       setReplacing(index)
-      setSelected(null)
-      setSheet(null)
+      if (sheet) closeSheet()
+      else setSelected(null)
       setTab('board')
       dismissHint()
       return
@@ -66,38 +93,54 @@ export function PlayingTable({ view, actions, preview, onboarding, speed, cycleS
     const from = !instant && !mobile ? document.querySelector(`[data-testid="offer-${index}"] .market-card`)?.getBoundingClientRect() : undefined
     setPurchase({ offer, from, previous: view.board.map(({ id }) => id) })
     setReplacing(null)
-    setSelected(null)
-    setSheet(null)
+    closeSheet()
     act(() => actions.buy(index, assetId))
   }
   function reroll() {
-    if (!view.canReroll) return
+    if (settling || !view.canReroll) return
     setSelected(null)
     setReplacing(null)
     act(actions.reroll)
   }
   function settle() {
-    if (!view.canSettle) return
-    setShowTaps(0)
+    if (settling || sheet || endTurnCoolingDown || !view.canSettle) return
     setSelected(null)
     setReplacing(null)
     setPurchase(null)
-    if (tab === 'event') setTab('market')
+    if (mobile) setTab('board')
     act(actions.settle)
   }
   function choose(option: 'A' | 'B') {
     if (pending && view.event?.canChoose[option]) act(() => actions.resolveEvent(option))
   }
-  function openLoans() { setSheet('loans'); dismissHint() }
+  function openLoans() {
+    if (settling) return
+    setSheet('loans')
+    dismissHint()
+  }
   useHotkeys((key, target) => {
     if (key === 'escape') {
-      if (sheet) { setSheet(null); setSelected(null) }
+      if (sheet) closeSheet()
       else if (replacing !== null) setReplacing(null)
-      else if (view.lastSettlement && showTaps < 2) setShowTaps(2)
+      else if (playback.visible) {
+        if (playback.final) playback.advance()
+        else {
+          lockEndTurn()
+          playback.skip()
+        }
+      }
       else setSelected(null)
       return true
     }
-    if ((key === 'enter' || key === ' ') && target.closest('button')) return
+    const button = target.closest('button')
+    if (settling) {
+      if (key === 'e' || key === 'enter' || key === ' ') {
+        advanceSettlement()
+        return true
+      }
+      return
+    }
+    if ((key === 'enter' || key === ' ') && button) return
     if (sheet === 'loans') return
     if (sheet === 'offer') {
       if ((key === 'enter' || key === 'b') && selected !== null) { buy(selected); return true }
@@ -127,30 +170,37 @@ export function PlayingTable({ view, actions, preview, onboarding, speed, cycleS
   const marketHint = !mobile && hint === 1
   const market = <Market view={view} mobile={mobile} selected={selected} onSelect={selectOffer} onBuy={buy} reroll={reroll} instant={!speed} hint={marketHint ? hintBubble : undefined}/>
   const event = <EventPanel event={view.event} turn={view.turn} pending={pending} choose={choose}/>
+  const settlement = playback.visible && view.lastSettlement && <SettlementShow key={view.lastSettlement.turn}
+    settlement={view.lastSettlement} playback={playback} tally={tally}/>
   const board = <AssetBoard view={view} replacing={replacing} cancel={() => setReplacing(null)} preview={preview} buy={buy}
-    sell={(id) => act(() => actions.sell(id))} move={(id, to) => act(() => actions.move(id, to))} purchased={purchased?.id ?? null} instant={instant} activeAsset={activeAsset}/>
-  const settlement = view.lastSettlement && <SettlementShow key={view.lastSettlement.turn}
-    settlement={view.lastSettlement} speed={speed} taps={showTaps} onActiveAsset={setActiveAsset} advance={() => setShowTaps((taps) => taps + 1)}/>
+    sell={(id) => act(() => actions.sell(id))} move={(id, to) => act(() => actions.move(id, to))}
+    purchased={purchased?.id ?? null} instant={instant} playback={playback} settlement={settlement}/>
   const drawerOffer = selected === null ? null : view.offers[selected]
-  return <main className={`playing-table ${mobile ? 'mobile' : 'desktop'}`} onClickCapture={(event) => {
-    if (view.lastSettlement && !sheet && event.target instanceof Element &&
-      !event.target.closest('[data-testid="btn-settlement-skip"]')) {
-      setShowTaps((taps) => Math.min(2, taps + 1))
-    }
+  return <main className={`playing-table ${mobile ? 'mobile' : 'desktop'}${settling ? ' settling' : ''}`} onClickCapture={(event) => {
+    if (!settling) return
+    event.preventDefault()
+    event.stopPropagation()
+    advanceSettlement()
   }}>
     <Hud view={view} speed={speed} cycleSpeed={cycleSpeed}/>
-    <BreakFreeBar view={view} instant={instant}/>
-    {mobile ? <MobileTable market={market} board={board} event={event} settlement={settlement} tab={tab} onTab={setTab} pending={pending}/>
-      : <DesktopTable market={market} board={board} event={event} economy={<EconomyCard economy={view.economy}/>} settlement={settlement}/>}
+    <BreakFreeBar view={view} instant={instant} meterRef={progressMeter} replay={playback.visible ? {
+      waiting: playback.waitingForProgress, duration: playback.progressDuration, jump: playback.jump,
+    } : undefined}/>
+    {mobile ? <MobileTable market={market} board={board} event={event} tab={settling ? 'board' : tab} onTab={setTab} pending={pending}/>
+      : <DesktopTable market={market} board={board} event={event} economy={<EconomyCard economy={view.economy}/>}/>}
     <EventTape log={view.log}/>
     {!marketHint && hintBubble}
-    <BottomBar view={view} loans={openLoans} settle={settle} instant={instant}/>
-    {sheet === 'loans' && <LoanSheet view={view} close={() => setSheet(null)} borrow={actions.borrow} repay={actions.repay}/>}
-    {mobile && sheet === 'offer' && drawerOffer && <Drawer id="drawer-offer" title={drawerOffer.card.name} close={() => { setSheet(null); setSelected(null) }}>
+    <BottomBar view={view} loans={openLoans} settle={settle} instant={instant} settling={settling}
+      endTurnLocked={sheet !== null || endTurnCoolingDown}/>
+    {sheet === 'loans' && <LoanSheet view={view} close={closeSheet}
+      borrow={() => act(actions.borrow)} repay={(id, amount) => act(() => actions.repay(id, amount))}/>}
+    {mobile && sheet === 'offer' && drawerOffer && <Drawer id="drawer-offer" title={drawerOffer.card.name} close={closeSheet}>
       <OfferPreview offer={drawerOffer}/>
-      <GameButton className="primary drawer-buy" id={`btn-buy-${drawerOffer.index}`} onClick={() => buy(drawerOffer.index)}
-        reason={drawerOffer.canBuy || (drawerOffer.needsReplace && !view.settleBlockedReason) ? undefined : drawerOffer.reason ?? '無法買入'}>{drawerOffer.needsReplace ? '替換…' : '買入'}</GameButton>
+      <OfferActions className="drawer-buy" id={`btn-buy-${drawerOffer.index}`} act={() => buy(drawerOffer.index)} offer={drawerOffer}/>
     </Drawer>}
     {!instant && purchase?.from && purchased && <PurchaseFly key={purchased.id} offer={purchase.offer} from={purchase.from} assetId={purchased.id}/>}
+    {playback.flightElapsed !== null && view.lastSettlement &&
+      <FlyingIncome cashflow={view.lastSettlement.passive} source={tally} target={progressMeter}
+        elapsed={playback.flightElapsed} duration={playback.flightDuration}/>}
   </main>
 }

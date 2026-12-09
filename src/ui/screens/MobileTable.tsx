@@ -4,11 +4,10 @@ import { GameButton } from '../components/GameButton'
 type Tab = 'market' | 'board' | 'event'
 const labels: Record<Tab, string> = { market: '市場', board: '資產板', event: '事件' }
 
-export function MobileTable({ market, event, board, settlement, tab, onTab, pending }: {
+export function MobileTable({ market, event, board, tab, onTab, pending }: {
   market: ReactNode
   event: ReactNode
   board: ReactNode
-  settlement: ReactNode
   tab: Tab
   onTab: (tab: Tab) => void
   pending: boolean
@@ -20,7 +19,6 @@ export function MobileTable({ market, event, board, settlement, tab, onTab, pend
         {labels[item]} {item === 'event' && pending && <i className="pending-dot" aria-label="待處理"/>}
       </GameButton>)}
     </nav>
-    <div className="mobile-content">{tab === 'market' ? market : tab === 'board' ? board : event}</div>
-    {settlement}
+    <div className="mobile-content" key={tab}>{tab === 'market' ? market : tab === 'board' ? board : event}</div>
   </div>
 }

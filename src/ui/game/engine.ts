@@ -21,17 +21,24 @@ export {
   previewSettlement,
   saleProceeds,
   salePrice,
+  settlementBreakdown,
   step,
   totalDebt,
 } from '../../engine/index.ts'
 export type {
   GameAction,
   GameState,
+  CardTag,
+  Cycle,
   EngineError,
   EventCardDef,
   EventEffect,
+  GamePhase,
+  GameStatus,
+  Money,
   OpportunityCardDef,
   ProfessionDef,
+  MultiplierStep,
 } from '../../engine/index.ts'
 export type * from './types.ts'
 

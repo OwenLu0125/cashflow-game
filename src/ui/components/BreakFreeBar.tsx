@@ -1,16 +1,25 @@
+import type { RefObject } from 'react'
 import type { GameView } from '../game/useGame'
 import { amount, meterPercent, multiplier, percent, signed } from '../format'
 import { RollingNumber } from './RollingNumber'
 
-export function BreakFreeBar({ view, instant }: { view: GameView; instant: boolean }) {
-  const { progressBps, winStreak, winStreakTarget, economyBonus, settlement } = view
+export function BreakFreeBar({ view, instant, meterRef, replay }: {
+  view: GameView
+  instant: boolean
+  meterRef: RefObject<HTMLDivElement | null>
+  replay?: { waiting: boolean; duration: number; jump: boolean }
+}) {
+  const { winStreak, winStreakTarget, economyBonus, settlement } = view
+  const progressBps = replay?.waiting ? 0 : view.progressBps
+  const meterInstant = instant || replay?.waiting || replay?.jump
   const { baselinePassive, totalExpense, interest, expenses, mult } = settlement
-  return <section className={`break-free ${progressBps >= 10000 ? 'over-goal' : ''} ${instant ? 'meter-instant' : ''}`} aria-label="破圈進度">
+  return <section className={`break-free ${progressBps >= 10000 ? 'over-goal' : ''} ${meterInstant ? 'meter-instant' : ''}`} aria-label="破圈進度">
     <div className="progress-top">
-      <div className="progress-label"><h1>破圈進度</h1><RollingNumber id="hud-progress" value={progressBps} format={percent} instant={instant}/></div>
-      <div className="meter" role="meter" aria-label="基準被動收入覆蓋率" aria-valuemin={0} aria-valuemax={10000}
+      <div className="progress-label"><h1>破圈進度</h1><RollingNumber id="hud-progress" value={progressBps}
+        format={percent} instant={meterInstant} duration={replay && replay.duration / 1000}/></div>
+      <div ref={meterRef} className="meter" role="meter" aria-label="基準被動收入覆蓋率" aria-valuemin={0} aria-valuemax={10000}
         aria-valuenow={Math.min(10000, progressBps)} aria-valuetext={percent(progressBps)}>
-        <div className="meter-fill" style={{ width: meterPercent(progressBps) }}>
+        <div className="meter-fill" style={{ width: meterPercent(progressBps), transitionDuration: replay && !meterInstant ? `${replay.duration}ms` : undefined }}>
           <i key={progressBps} className="meter-flash"/>
           {economyBonus > 0 && <i className="meter-bonus"/>}
         </div>

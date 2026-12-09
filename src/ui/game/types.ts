@@ -5,7 +5,7 @@
  * state + engine selectors into these presentation-ready shapes, so components never read
  * raw engine state or do game math. All money is integer 元 (engine Money).
  */
-import type { CardTag, Cycle, GamePhase, GameStatus, Money } from '../../engine/index.ts'
+import type { CardTag, Cycle, GamePhase, GameStatus, Money, MultiplierStep } from './engine.ts'
 
 export type { CardTag, GamePhase, GameStatus, Money }
 export type Economy = Cycle
@@ -22,7 +22,7 @@ export interface CardDef {
   effectText: string
   multAdd?: number
   multMul?: number
-  expenseCut?: Money
+  expenseChange?: Money
   unique?: boolean
 }
 
@@ -73,11 +73,14 @@ export interface MonthEvent {
 }
 
 export interface SettlementCardLine {
+  slot: number
   assetId: string
   templateId: string
-  cardCashflow: Money
+  baseCashflow: Money
+  subtotal: Money
   multBefore: number
   multAfter: number
+  multiplierSteps: MultiplierStep[]
 }
 
 export interface SettlementBreakdown {
@@ -116,16 +119,21 @@ export interface BuyPreview {
   card: CardDef
   canBuy: boolean
   reason?: string
+  buyLabel: string
+  unaffordable: boolean
   needsReplace: boolean
   downPayment: Money
+  shortfall: Money
   newLoan: Money
   newInterest: Money
   passiveBefore: Money
   passiveAfter: Money
   baselinePassiveBefore: Money
   baselinePassiveAfter: Money
+  baselinePassiveChange: Money
   totalExpenseBefore: Money
   totalExpenseAfter: Money
+  expenseChange: Money
   /** basis points (engine ‰ × 10), 10000 = 100% */
   progressBefore: number
   progressAfter: number
