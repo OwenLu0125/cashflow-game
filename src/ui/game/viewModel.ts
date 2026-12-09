@@ -121,7 +121,6 @@ export interface GameView {
   canSettle: boolean
   settleBlockedReason?: string
   lastSettlement: Settlement | null
-  settledBoard: BoardCardView[]
   log: LogEntry[]
 }
 
@@ -319,9 +318,6 @@ export function deriveView(s: E.GameState, settledFrom: E.GameState | null, log:
     canSettle: av.canEndTurn,
     settleBlockedReason: s.status.kind !== 'playing' ? '遊戲已結束' : s.phase === 'event' ? '先處理事件' : undefined,
     lastSettlement,
-    settledBoard: settledFrom && lastSettlement?.lines.length
-      ? boardView(settledFrom, lastSettlement.lines, E.availableActions(settledFrom))
-      : [],
     log,
   }
 }

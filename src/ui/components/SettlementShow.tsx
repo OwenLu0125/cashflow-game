@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
 import type { RefObject } from 'react'
-import { createPortal } from 'react-dom'
 import type { Settlement } from '../game/types'
 import type { SettlementPlayback } from '../hooks/useSettlementPlayback'
 import { money, multiplier, signed } from '../format'
@@ -27,15 +26,26 @@ export function FlyingIncome({ cashflow, source, target, elapsed, duration }: {
   const ref = useRef<HTMLElement>(null)
   const animation = useRef<Animation>(null)
   useLayoutEffect(() => {
-    if (!ref.current || !source.current || !target.current) return
-    const from = visibleAnchor(source.current)
-    const to = visibleAnchor(target.current)
-    if (!from || !to) return
-    const flight = ref.current.animate([
-      { transform: `translate(${from.x}px, ${from.y}px) scale(1)`, opacity: 1 },
-      { opacity: 1, offset: 0.7 },
-      { transform: `translate(${to.x}px, ${to.y}px) scale(.65)`, opacity: 0 },
-    ], { duration, easing: 'ease-in-out', fill: 'both' })
+    const token = ref.current
+    const fill = target.current
+    const meter = fill?.parentElement
+    const panel = meter?.closest('.break-free')
+    if (!token || !fill || !meter || !panel || !source.current) return
+    const tip = fill.getBoundingClientRect()
+    const track = meter.getBoundingClientRect()
+    const landingY = track.top + track.height / 2
+    const entryX = Math.max(tip.right, track.right - token.offsetWidth / 2)
+    const entryY = panel.getBoundingClientRect().bottom + token.offsetHeight / 2
+    const from = visibleAnchor(source.current) ?? { x: entryX, y: entryY }
+    const landing = { transform: `translate(${tip.right}px, ${landingY}px) scale(.45)`, opacity: .8 }
+    // Approach along the track so the chip finishes at the fill tip, clear of the HUD above it.
+    const flight = token.animate([
+      { transform: `translate(${from.x}px, ${from.y}px) scale(1)`, opacity: 1, offset: 0 },
+      { transform: `translate(${entryX}px, ${entryY}px) scale(.8)`, opacity: 1, offset: .45 },
+      { transform: `translate(${entryX}px, ${landingY}px) scale(.65)`, opacity: 1, offset: .68, easing: 'ease-out' },
+      { ...landing, offset: .87 },
+      { ...landing, offset: 1 },
+    ], { duration, fill: 'both' })
     flight.pause()
     animation.current = flight
     return () => {
@@ -47,11 +57,8 @@ export function FlyingIncome({ cashflow, source, target, elapsed, duration }: {
     if (animation.current) animation.current.currentTime = elapsed
   }, [elapsed])
 
-  return createPortal(
-    <b ref={ref} data-testid="settlement-flight" className={`flying-income ${cashflow < 0 ? 'ink-red' : 'ink-teal'}`}
-      aria-hidden="true">{signed(cashflow)}</b>,
-    document.body,
-  )
+  return <b ref={ref} data-testid="settlement-flight" className={`flying-income ${cashflow < 0 ? 'ink-red' : 'ink-teal'}`}
+    aria-hidden="true">{signed(cashflow)}</b>
 }
 
 export function SettlementShow({ settlement, playback, tally }: {

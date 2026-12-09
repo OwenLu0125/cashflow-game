@@ -13,6 +13,7 @@ export {
   escapeProgress,
   loanInterest,
   midGameFixture,
+  nearBankruptFixture,
   newGameFixture,
   oneTurnBeforeWinFixture,
   passiveBreakdown,

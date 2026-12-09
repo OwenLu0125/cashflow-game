@@ -79,6 +79,9 @@ small { font-size: 12px; }
 .meter-fill { height: 100%; position: relative; background: repeating-linear-gradient(90deg, var(--color-income) 0 14px, #199f89 14px 16px); transition: width 500ms ease-out; }
 .meter-flash { position: absolute; inset: 0; background: white; animation: meter-flash .42s ease-out both; }
 @keyframes meter-flash { from { opacity: .8; } to { opacity: 0; } }
+.meter-landing { position: absolute; inset: 0 0 0 auto; width: min(100%, 16px); background: #fff2a8;
+  transform-origin: right; animation: meter-landing ease-out both; }
+@keyframes meter-landing { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .meter-bonus { position: absolute; left: 100%; width: 9vw; max-width: 90px; height: 100%; background: repeating-linear-gradient(135deg, #adeadd 0 4px, #365b60 4px 8px); }
 .over-goal { border-color: #a7844f; border-left-color: var(--color-gold); box-shadow: 0 0 24px #ffc24b25; }
 .over-goal .number { color: var(--color-gold); }
@@ -233,7 +236,10 @@ small { font-size: 12px; }
 .settlement-pending { visibility: hidden; }
 .flying-income { position: fixed; z-index: 10; top: 0; left: 0; translate: -50% -50%;
   opacity: 0; background: #fff9ed; box-shadow: 0 0 12px #ffc24b85; padding: 2px 6px;
-  border-radius: 3px; white-space: nowrap; pointer-events: none; }
+  border-radius: 3px; white-space: nowrap; pointer-events: none; line-height: 1.2; }
+.playing-table:has(.flying-income) :is(.progress-details > span:not(.sr-only), .streak) {
+  position: relative; z-index: 11; background-color: #1d2436;
+}
 @media (min-width: 1024px) {
   .board-heading-row:has(.settlement-show) { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; margin-bottom: 5px; }
   .board-heading-row:has(.settlement-show) > * { margin-bottom: 0; }

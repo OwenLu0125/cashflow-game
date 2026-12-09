@@ -23,8 +23,9 @@ import { MobileTable } from './MobileTable'
 
 const END_TURN_COOLDOWN_MS = 450
 
-export function PlayingTable({ view, actions, preview, onboarding, speed, cycleSpeed, onSettlementDismiss }: {
-  view: GameView
+export function PlayingTable({ liveView, beforeSettlement, actions, preview, onboarding, speed, cycleSpeed, onSettlementDismiss }: {
+  liveView: GameView
+  beforeSettlement: GameView | null
   actions: GameActions
   preview: (index: number, assetId: string) => BuyPreview | null
   onboarding: boolean
@@ -44,9 +45,12 @@ export function PlayingTable({ view, actions, preview, onboarding, speed, cycleS
   const [endTurnCoolingDown, setEndTurnCoolingDown] = useState(false)
   const endTurnTimer = useRef<number | undefined>(undefined)
   const tally = useRef<HTMLSpanElement>(null)
-  const progressMeter = useRef<HTMLDivElement>(null)
-  const playback = useSettlementPlayback(view.lastSettlement, speed, instant, onSettlementDismiss)
+  const progressFill = useRef<HTMLDivElement>(null)
+  const report = liveView.lastSettlement
+  const playback = useSettlementPlayback(report, speed, instant, onSettlementDismiss)
   const settling = playback.visible && !playback.final
+  const view = settling && beforeSettlement ? beforeSettlement : liveView
+  const instantSettlement = instant || (playback.visible && playback.jump)
   const pending = view.event?.def.kind === 'choice' && view.event.choice === null
   const purchased = purchase && view.board.find(({ id }) => !purchase.previous.includes(id))
 
@@ -168,13 +172,14 @@ export function PlayingTable({ view, actions, preview, onboarding, speed, cycleS
   })
   const hintBubble = onboarding && view.turn === 1 && <HintBubble step={hint} dismiss={dismissHint}/>
   const marketHint = !mobile && hint === 1
-  const market = <Market view={view} mobile={mobile} selected={selected} onSelect={selectOffer} onBuy={buy} reroll={reroll} instant={!speed} hint={marketHint ? hintBubble : undefined}/>
+  const market = <Market view={view} mobile={mobile} selected={selected} onSelect={selectOffer} onBuy={buy} reroll={reroll}
+    instant={instantSettlement} hint={marketHint ? hintBubble : undefined}/>
   const event = <EventPanel event={view.event} turn={view.turn} pending={pending} choose={choose}/>
-  const settlement = playback.visible && view.lastSettlement && <SettlementShow key={view.lastSettlement.turn}
-    settlement={view.lastSettlement} playback={playback} tally={tally}/>
+  const settlement = playback.visible && report && <SettlementShow key={report.turn}
+    settlement={report} playback={playback} tally={tally}/>
   const board = <AssetBoard view={view} replacing={replacing} cancel={() => setReplacing(null)} preview={preview} buy={buy}
     sell={(id) => act(() => actions.sell(id))} move={(id, to) => act(() => actions.move(id, to))}
-    purchased={purchased?.id ?? null} instant={instant} playback={playback} settlement={settlement}/>
+    purchased={purchased?.id ?? null} instant={instantSettlement} playback={playback} settlement={settlement}/>
   const drawerOffer = selected === null ? null : view.offers[selected]
   return <main className={`playing-table ${mobile ? 'mobile' : 'desktop'}${settling ? ' settling' : ''}`} onClickCapture={(event) => {
     if (!settling) return
@@ -182,15 +187,15 @@ export function PlayingTable({ view, actions, preview, onboarding, speed, cycleS
     event.stopPropagation()
     advanceSettlement()
   }}>
-    <Hud view={view} speed={speed} cycleSpeed={cycleSpeed}/>
-    <BreakFreeBar view={view} instant={instant} meterRef={progressMeter} replay={playback.visible ? {
-      waiting: playback.waitingForProgress, duration: playback.progressDuration, jump: playback.jump,
+    <Hud view={view} speed={speed} cycleSpeed={cycleSpeed} settlementVisible={playback.visible}/>
+    <BreakFreeBar view={view} instant={instantSettlement} fillRef={progressFill} replay={settling && beforeSettlement ? {
+      waiting: playback.waitingForProgress, duration: playback.progressDuration, progressAfter: liveView.progressBps,
     } : undefined}/>
     {mobile ? <MobileTable market={market} board={board} event={event} tab={settling ? 'board' : tab} onTab={setTab} pending={pending}/>
       : <DesktopTable market={market} board={board} event={event} economy={<EconomyCard economy={view.economy}/>}/>}
     <EventTape log={view.log}/>
     {!marketHint && hintBubble}
-    <BottomBar view={view} loans={openLoans} settle={settle} instant={instant} settling={settling}
+    <BottomBar view={view} loans={openLoans} settle={settle} instant={instantSettlement} settling={settling}
       endTurnLocked={sheet !== null || endTurnCoolingDown}/>
     {sheet === 'loans' && <LoanSheet view={view} close={closeSheet}
       borrow={() => act(actions.borrow)} repay={(id, amount) => act(() => actions.repay(id, amount))}/>}
@@ -199,8 +204,8 @@ export function PlayingTable({ view, actions, preview, onboarding, speed, cycleS
       <OfferActions className="drawer-buy" id={`btn-buy-${drawerOffer.index}`} act={() => buy(drawerOffer.index)} offer={drawerOffer}/>
     </Drawer>}
     {!instant && purchase?.from && purchased && <PurchaseFly key={purchased.id} offer={purchase.offer} from={purchase.from} assetId={purchased.id}/>}
-    {playback.flightElapsed !== null && view.lastSettlement &&
-      <FlyingIncome cashflow={view.lastSettlement.passive} source={tally} target={progressMeter}
+    {playback.flightElapsed !== null && report &&
+      <FlyingIncome cashflow={report.passive} source={tally} target={progressFill}
         elapsed={playback.flightElapsed} duration={playback.flightDuration}/>}
   </main>
 }
