@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import type { GameView } from '../game/useGame'
 import { GameButton } from './GameButton'
-import { MarketCard, OfferPreview } from './MarketCard'
+import { MarketCard, OfferActions, OfferPreview } from './MarketCard'
 import { money } from '../format'
 
 export function Market({ view, mobile, selected, onSelect, onBuy, reroll, instant, hint }: {
@@ -44,14 +44,9 @@ export function Market({ view, mobile, selected, onSelect, onBuy, reroll, instan
           }} whileTap={reduced ? undefined : { scale: 0.97 }}>
           <MarketCard offer={offer}/>
         </motion.button>
-        {mobile && <GameButton className="buy-button" onClick={() => onSelect(index)}>
-          {offer.needsReplace ? '替換…' : offer.canBuy ? '買入' : '查看預覽'}
-        </GameButton>}
-        {!mobile && <>
-          <GameButton id={`btn-buy-${index}`} className="buy-button" showReason={offer.canBuy || offer.needsReplace} onClick={() => onBuy(index)}
-            reason={offer.canBuy || (offer.needsReplace && !view.settleBlockedReason) ? undefined : offer.reason ?? '無法買入'}>{offer.needsReplace ? '替換…' : '買入'}</GameButton>
-          <OfferPreview offer={offer}/>
-        </>}
+        <OfferActions offer={offer} id={mobile && selected === index ? undefined : `btn-buy-${index}`} className="buy-button"
+          act={() => mobile ? onSelect(index) : onBuy(index)}/>
+        {!mobile && <OfferPreview offer={offer}/>}
       </motion.article> : <div className="offer-empty" key={index} data-testid={`offer-empty-${index}`}>已售出／空</div>)}
     </div>
     {mobile && <div className="carousel-dots" aria-label="市場卡片位置">

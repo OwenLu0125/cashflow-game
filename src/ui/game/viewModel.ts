@@ -2,7 +2,7 @@
  * Engine state → UI view model. Pure functions; every number comes from an engine selector
  * or engine state. Where the engine API has no selector for something the UI shows, the gap
  * is marked `API GAP` and filled WITHOUT re-implementing rules (usually by asking the engine
- * about a hypothetical state, e.g. a board prefix or the result of a dry-run `dispatch`).
+ * about a hypothetical state, e.g. the result of a dry-run `dispatch`).
  */
 import * as E from './engine.ts'
 import type {
@@ -24,7 +24,6 @@ export function cardView(id: string): CardDef {
   const fx: string[] = []
   if (d.cycleCashflow) for (const [cy, p] of Object.entries(d.cycleCashflow)) fx.push(`${CYCLE_LABEL[cy as Economy]}時現金流 ×${pctFromPermille(p!)}`)
   if (d.synergy) fx.push(`每張其他${TAG_LABEL[d.synergy.tag]} +${n(d.synergy.amount)}`)
-  if (d.expenseReduction) fx.push(`支出 −${n(d.expenseReduction)}`)
   if (d.multAdd) fx.push(`複利 +${pctFromPermille(d.multAdd)}`)
   if (d.multTimes) fx.push(`複利 ×${pctFromPermille(d.multTimes)}（放越右邊越強）`)
   if (d.ignoresCycle) fx.push('買賣價不受景氣影響')
@@ -32,7 +31,8 @@ export function cardView(id: string): CardDef {
   if (d.tier === 0) fx.push('事件獲得')
   return {
     id: d.id, name: d.name, tag: d.tag, tier: d.tier, price: d.price, downPct: d.downPaymentPct, cashflow: d.cashflow,
-    effectText: fx.join('，'), multAdd: d.multAdd, multMul: d.multTimes, expenseCut: d.expenseReduction, unique: d.unique,
+    effectText: fx.join('，'), multAdd: d.multAdd, multMul: d.multTimes,
+    expenseChange: d.expenseReduction ? -d.expenseReduction : undefined, unique: d.unique,
   }
 }
 
@@ -121,23 +121,8 @@ export interface GameView {
   canSettle: boolean
   settleBlockedReason?: string
   lastSettlement: Settlement | null
+  settledBoard: BoardCardView[]
   log: LogEntry[]
-}
-
-/**
- * API GAP (multBefore/multAfter per card): the engine's passiveBreakdown gives per-card cashflow
- * but only the final mult. We ask the engine for the breakdown of each board PREFIX, whose `mult`
- * is exactly the multiplier after that card — no rule duplication.
- */
-export function boardLines(s: E.GameState): SettlementCardLine[] {
-  const full = E.passiveBreakdown(s)
-  let prev = 1000
-  return full.cards.map((c, i) => {
-    const mult = E.passiveBreakdown({ ...s, board: s.board.slice(0, i + 1) }).mult
-    const line = { assetId: c.uid, templateId: c.cardId, cardCashflow: c.cashflow, multBefore: prev, multAfter: mult }
-    prev = mult
-    return line
-  })
 }
 
 const BUY_REASON: Record<string, string> = {
@@ -166,39 +151,55 @@ export function offerView(s: E.GameState, index: number, replaceUid?: string): B
   const base = replaceUid ? tryStep(s, { type: 'SELL_ASSET', turn: s.turn, uid: replaceUid }) : { state: s }
   let after: E.GameState | null = null
   let reason: string | undefined = base.error ? sellReason(s, replaceUid!) : undefined
+  let unaffordable = false
+  const shortfall = Math.max(0, pv.downPayment - base.state.cash)
   if (!base.error) {
     const r = tryStep(base.state, { type: 'BUY_OFFER', turn: s.turn, offerIndex: index })
     if (r.error) {
       const p2 = replaceUid ? E.previewBuy(base.state, index)! : pv
-      reason = p2.disabledReason ? BUY_REASON[p2.disabledReason] : s.phase === 'event' ? '先處理本月事件' : '目前無法買入'
+      unaffordable = r.error.code === 'INSUFFICIENT_CASH' || r.error.code === 'CREDIT_LIMIT'
+      reason = r.error.code === 'WRONG_PHASE' ? '先處理本月事件'
+        : r.error.code === 'GAME_OVER' ? '遊戲已結束'
+        : r.error.code === 'INSUFFICIENT_CASH' ? `差 $${n(shortfall)}`
+        : p2.disabledReason ? BUY_REASON[p2.disabledReason] : '目前無法買入'
     } else after = r.state
   }
-  const needsReplace = !replaceUid && pv.disabledReason === 'board_full'
+  const needsReplace = !replaceUid && s.phase === 'action' && pv.disabledReason === 'board_full'
   const progressAfter = after ? E.escapeProgress(after) : pv.progressAfter
+  const passiveAfter = after ? E.passiveIncome(after) : pv.passiveAfter
+  const baselinePassiveBefore = E.baselinePassiveIncome(s)
+  const baselinePassiveAfter = after ? E.baselinePassiveIncome(after) : baselinePassiveBefore
+  const totalExpenseAfter = after ? E.previewSettlement(after).totalExpense : pv.totalExpenseAfter
   return {
     index,
     card: cardView(id),
-    canBuy: !!after && !needsReplace,
-    reason: needsReplace ? BUY_REASON.board_full : reason,
+    canBuy: !!after,
+    reason,
+    buyLabel: needsReplace ? '資產板已滿' : reason ?? '買入',
+    unaffordable,
     needsReplace,
     downPayment: pv.downPayment,
+    shortfall,
     newLoan: pv.loan,
     newInterest: E.loanInterest(pv.loan, cfg.assetLoanRateBp),
-    passiveBefore: E.passiveIncome(s),
-    passiveAfter: after ? E.passiveIncome(after) : pv.passiveAfter,
-    baselinePassiveBefore: E.baselinePassiveIncome(s),
-    baselinePassiveAfter: after ? E.baselinePassiveIncome(after) : E.baselinePassiveIncome(s),
+    passiveBefore: pv.passiveBefore,
+    passiveAfter,
+    baselinePassiveBefore,
+    baselinePassiveAfter,
+    baselinePassiveChange: baselinePassiveAfter - baselinePassiveBefore,
     totalExpenseBefore: pv.totalExpenseBefore,
-    totalExpenseAfter: after ? E.previewSettlement(after).totalExpense : pv.totalExpenseAfter,
+    totalExpenseAfter,
+    expenseChange: totalExpenseAfter - pv.totalExpenseBefore,
     progressBefore: pv.progressBefore * 10,
     progressAfter: progressAfter * 10,
-    effectiveCashflow: (after ? E.passiveIncome(after) : pv.passiveAfter) - E.passiveIncome(s),
+    effectiveCashflow: passiveAfter - pv.passiveBefore,
   }
 }
 
 /** API GAP: availableActions.sellable has `enabled` but no reason; reasons are read off state. */
 function sellReason(s: E.GameState, uid: string): string {
   const a = s.board.find((x) => x.uid === uid)
+  if (s.phase === 'ended') return '遊戲已結束'
   if (s.phase === 'event') return '先處理本月事件'
   if (!a) return '沒有這張資產'
   if (a.boughtTurn >= s.turn) return '購入當月不可賣'
@@ -224,11 +225,12 @@ function eventStateView(s: E.GameState): MonthEvent | null {
 }
 
 export function breakdownView(s: E.GameState): SettlementBreakdown {
-  const pv = E.previewSettlement(s)
-  const pb = E.passiveBreakdown(s)
+  const breakdown = E.settlementBreakdown(s)
   return {
-    lines: boardLines(s), base: pb.base, mult: pb.mult, passive: pv.passive, baselinePassive: pv.baselinePassive,
-    expenses: pv.expenses, interest: pv.interest, totalExpense: pv.totalExpense, salary: pv.salary, eventCash: pv.eventCash, net: pv.netCashflow,
+    lines: breakdown.slots.map(({ uid, cardId, ...slot }) => ({ ...slot, assetId: uid, templateId: cardId })),
+    base: breakdown.base, mult: breakdown.mult, passive: breakdown.passive, baselinePassive: breakdown.baselinePassive,
+    expenses: breakdown.expenses, interest: breakdown.loanInterest, totalExpense: breakdown.totalExpense,
+    salary: breakdown.salary, eventCash: breakdown.eventCash, net: breakdown.netCashflow,
   }
 }
 
@@ -240,7 +242,7 @@ export function settlementView(before: E.GameState | null, s: E.GameState): Sett
   const r = s.lastSettlement
   if (!r) return null
   return {
-    lines: before && before.turn === r.turn ? boardLines(before) : [],
+    lines: before && before.turn === r.turn ? breakdownView(before).lines : [],
     base: r.base, mult: r.mult, passive: r.passive, baselinePassive: r.baselinePassive, expenses: r.expenses,
     interest: r.interest, totalExpense: r.totalExpense, salary: r.salary, eventCash: r.eventCash + r.payout,
     net: r.cashAfter - r.emergencyLoan - r.cashBefore,
@@ -248,12 +250,28 @@ export function settlementView(before: E.GameState | null, s: E.GameState): Sett
   }
 }
 
+function boardView(s: E.GameState, lines: SettlementCardLine[], av: ReturnType<typeof E.availableActions>): BoardCardView[] {
+  const sellable = new Map(av.sellable.map((x) => [x.uid, x.enabled]))
+  return s.board.map((a, index) => ({
+    id: a.uid,
+    index,
+    card: cardView(a.cardId),
+    effectiveCashflow: lines[index].baseCashflow,
+    multBefore: lines[index].multBefore,
+    multAfter: lines[index].multAfter,
+    isNew: a.boughtTurn === s.turn,
+    sell: sellView(s, a.uid, sellable.get(a.uid) ?? false),
+    canMoveLeft: av.canMove && index > 0,
+    canMoveRight: av.canMove && index < s.board.length - 1,
+  }))
+}
+
 export function deriveView(s: E.GameState, settledFrom: E.GameState | null, log: LogEntry[]): GameView {
   const av = E.availableActions(s)
-  const sellable = new Map(av.sellable.map((x) => [x.uid, x.enabled]))
-  const lines = boardLines(s)
+  const settlement = breakdownView(s)
+  // Only settlements played in this session are shown.
+  const lastSettlement = settledFrom ? settlementView(settledFrom, s) : null
   const step = av.loan.step
-  const pv = E.previewSettlement(s)
   const ev = eventStateView(s)
   return {
     turn: s.turn,
@@ -263,9 +281,9 @@ export function deriveView(s: E.GameState, settledFrom: E.GameState | null, log:
     profession: professionView(s.profession.id),
     cash: s.cash,
     salary: s.salary,
-    settlement: breakdownView(s),
+    settlement,
     progressBps: E.escapeProgress(s) * 10,
-    economyBonus: pv.passive - pv.baselinePassive,
+    economyBonus: settlement.passive - settlement.baselinePassive,
     winStreak: s.winStreak,
     winStreakTarget: cfg.winStreakRequired,
     economy: { current: s.cycle.current, next: s.cycle.next },
@@ -284,18 +302,7 @@ export function deriveView(s: E.GameState, settledFrom: E.GameState | null, log:
     canBorrow: av.phase === 'action' && av.loan.canBorrow,
     loanStep: step,
     offers: s.market.offers.map((_, i) => offerView(s, i)),
-    board: s.board.map((a, index) => ({
-      id: a.uid,
-      index,
-      card: cardView(a.cardId),
-      effectiveCashflow: lines[index].cardCashflow,
-      multBefore: lines[index].multBefore,
-      multAfter: lines[index].multAfter,
-      isNew: a.boughtTurn === s.turn,
-      sell: sellView(s, a.uid, sellable.get(a.uid) ?? false),
-      canMoveLeft: av.canMove && index > 0,
-      canMoveRight: av.canMove && index < s.board.length - 1,
-    })),
+    board: boardView(s, settlement.lines, av),
     boardSlots: s.boardSlots,
     rerollCost: av.rerollCost,
     canReroll: av.canReroll,
@@ -311,8 +318,10 @@ export function deriveView(s: E.GameState, settledFrom: E.GameState | null, log:
       : null,
     canSettle: av.canEndTurn,
     settleBlockedReason: s.status.kind !== 'playing' ? '遊戲已結束' : s.phase === 'event' ? '先處理事件' : undefined,
-    // Only settlements played in this session are shown (a loaded fixture's old report is not replayed).
-    lastSettlement: settledFrom ? settlementView(settledFrom, s) : null,
+    lastSettlement,
+    settledBoard: settledFrom && lastSettlement?.lines.length
+      ? boardView(settledFrom, lastSettlement.lines, E.availableActions(settledFrom))
+      : [],
     log,
   }
 }

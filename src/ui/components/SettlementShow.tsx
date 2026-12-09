@@ -1,140 +1,108 @@
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import type { RefObject } from 'react'
-import { CardIcon } from '../art/CardIcon'
-import { cardView as cardById } from '../game/viewModel'
-import type { Settlement } from '../game/engine'
+import { createPortal } from 'react-dom'
+import type { Settlement } from '../game/types'
+import type { SettlementPlayback } from '../hooks/useSettlementPlayback'
 import { money, multiplier, signed } from '../format'
 import { GameButton } from './GameButton'
+import { RollingNumber } from './RollingNumber'
 
-function cardStages(lines: Settlement['lines']) {
-  let total = 0
-  let start = 0
-  return lines.map((line, index) => {
-    const duration = Math.max(80, 200 * 0.85 ** index)
-    // Accumulate the supplied display amounts for the running tally only.
-    total += line.cardCashflow
-    const stage = { line, start, duration, total }
-    start += duration
-    return stage
-  })
+function visibleAnchor(node: HTMLElement) {
+  const rect = node.getBoundingClientRect()
+  const clip = node.closest('.mobile-content')?.getBoundingClientRect()
+  const x = rect.left + rect.width / 2
+  const y = rect.top + rect.height / 2
+  if (!rect.width || !rect.height || x < 0 || x > window.innerWidth || y < 0 || y > window.innerHeight) return
+  if (clip && (x < clip.left || x > clip.right || y < clip.top || y > clip.bottom)) return
+  return { x, y }
 }
 
-function FlyingIncome({ cashflow, target, duration }: {
+export function FlyingIncome({ cashflow, source, target, elapsed, duration }: {
   cashflow: number
+  source: RefObject<HTMLElement | null>
   target: RefObject<HTMLElement | null>
+  elapsed: number
   duration: number
 }) {
   const ref = useRef<HTMLElement>(null)
+  const animation = useRef<Animation>(null)
   useLayoutEffect(() => {
-    if (!ref.current || !target.current) return
-    const from = ref.current.getBoundingClientRect()
-    const to = target.current.getBoundingClientRect()
+    if (!ref.current || !source.current || !target.current) return
+    const from = visibleAnchor(source.current)
+    const to = visibleAnchor(target.current)
+    if (!from || !to) return
     const flight = ref.current.animate([
-      { transform: 'translate(0, 0)', opacity: 1 },
-      { opacity: 1, offset: 0.65 },
-      {
-        transform: `translate(${to.x - from.x + (to.width - from.width) / 2}px, ${to.y - from.y + (to.height - from.height) / 2}px)`,
-        opacity: 0,
-      },
-    ], { duration, easing: 'ease-out', fill: 'both' })
-    return () => flight.cancel()
-  }, [duration, target])
-  return <b ref={ref} className="flying-income">{signed(cashflow)}</b>
+      { transform: `translate(${from.x}px, ${from.y}px) scale(1)`, opacity: 1 },
+      { opacity: 1, offset: 0.7 },
+      { transform: `translate(${to.x}px, ${to.y}px) scale(.65)`, opacity: 0 },
+    ], { duration, easing: 'ease-in-out', fill: 'both' })
+    flight.pause()
+    animation.current = flight
+    return () => {
+      flight.cancel()
+      animation.current = null
+    }
+  }, [duration, source, target])
+  useLayoutEffect(() => {
+    if (animation.current) animation.current.currentTime = elapsed
+  }, [elapsed])
+
+  return createPortal(
+    <b ref={ref} data-testid="settlement-flight" className={`flying-income ${cashflow < 0 ? 'ink-red' : 'ink-teal'}`}
+      aria-hidden="true">{signed(cashflow)}</b>,
+    document.body,
+  )
 }
 
-export function SettlementShow({ settlement, speed, taps, advance, onActiveAsset }: {
+export function SettlementShow({ settlement, playback, tally }: {
   settlement: Settlement
-  speed: number
-  taps: number
-  advance: () => void
-  onActiveAsset: (id: string | null) => void
+  playback: SettlementPlayback
+  tally: RefObject<HTMLSpanElement | null>
 }) {
-  const reduced = useReducedMotion()
-  const [elapsed, setElapsed] = useState(0)
-  const [done, setDone] = useState(false)
-  const tally = useRef<HTMLElement>(null)
-  const stages = cardStages(settlement.lines)
-  const last = stages.at(-1)
-  const passiveAt = last ? last.start + Math.max(last.duration, 300) : 0
-  const expenseAt = passiveAt + 170
-  const eventAt = settlement.eventCash !== 0 ? expenseAt + 100 : expenseAt
-  const loanAt = settlement.emergencyLoan > 0 ? eventAt + 100 : eventAt
-  const resultAt = loanAt + 250
-  const rate = taps ? 3 : speed
-  const final = !speed || !!reduced || taps >= 2 || elapsed >= resultAt
-  const summary = final || elapsed >= passiveAt
-  const activeIndex = summary ? -1 : stages.findLastIndex(({ start }) => start <= elapsed)
-  const active = stages[activeIndex]
-  const activeId = active?.line.assetId ?? null
-  const multiplierStage = stages.findLast(({ line, start }) =>
-    start <= elapsed && elapsed < start + 300 && line.multBefore !== line.multAfter)
-  const tallyBeforeArrival = active && elapsed < active.start + active.duration * 0.75
-  const runningTotal = tallyBeforeArrival ? stages[activeIndex - 1]?.total ?? 0 : active?.total ?? 0
+  const { advance, final, jump, taps, step, currentMultiplier, subtotal, showPassive, showCash, rollDuration } = playback
+  const passive = showPassive ? settlement.passive : subtotal
+  const cashLines = [
+    { label: '薪資', value: settlement.salary },
+    { label: '支出', value: -settlement.expenses },
+    { label: '貸款利息', value: -settlement.interest },
+    { label: '事件', value: settlement.eventCash },
+  ]
 
-  useEffect(() => {
-    onActiveAsset(activeId)
-    return () => onActiveAsset(null)
-  }, [activeId, onActiveAsset])
-
-  useEffect(() => {
-    if (done) return
-    if (final) {
-      const timer = window.setTimeout(() => setDone(true), 1700)
-      return () => window.clearTimeout(timer)
-    }
-    let previous = performance.now()
-    const timer = window.setInterval(() => {
-      const now = performance.now()
-      const delta = (now - previous) * rate
-      previous = now
-      setElapsed((time) => time + delta)
-    }, 16)
-    return () => window.clearInterval(timer)
-  }, [done, final, rate])
-
-  return <AnimatePresence>
-    {!done && <motion.aside className={`receipt settlement-show${speed ? '' : ' settlement-instant'}`} data-testid="settlement" data-net={settlement.net}
-      aria-label={`第 ${settlement.turn} 月結算`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-      transition={{ duration: !speed && !reduced ? 0 : 0.15 }}>
-      <header><span>第 {settlement.turn} 月結算</span>
-        <GameButton id="btn-settlement-skip" onClick={() => { if (final) setDone(true); else advance() }}>
-          {final ? '關閉' : taps ? '跳過' : '加速 ▶▶'}
-        </GameButton>
-      </header>
-      {stages.length > 0 && !reduced && !!speed && <div className="settlement-cards" aria-hidden="true">
-        {stages.map(({ line, duration }, index) => {
-          const visible = summary || index <= activeIndex
-          const current = index === activeIndex
-          return <div key={line.assetId} className="settlement-chip">
-            {visible && <motion.div className={`settlement-card${current && multiplierStage === stages[index] ? ' multiplier-hit' : ''}`}
-              initial={current ? { opacity: 0, y: 6, scale: .88 } : false}
-              animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: duration / rate / 1000 }}>
-              <CardIcon id={line.templateId}/><small>{cardById(line.templateId).name}</small>
-            </motion.div>}
-            {current && line.cardCashflow !== 0 && <FlyingIncome cashflow={line.cardCashflow} target={tally} duration={duration / rate}/>}
-          </div>
-        })}
-      </div>}
-      <div className="settlement-passive">
-        {summary ? <>實際被動收入 <b>{signed(settlement.base)} {multiplier(settlement.mult)} = {signed(settlement.passive)}</b></>
-          : active && <>
-            <span>累計基礎收入 <b ref={tally}>{signed(runningTotal)}</b></span>
-            {multiplierStage && <motion.b key={multiplierStage.line.assetId} className="settlement-mult"
-              animate={{ scale: [1, 1.3, 1] }} transition={{ duration: .3 / rate, ease: 'backOut' }}>
-              {multiplier(multiplierStage.line.multBefore)} → {multiplier(multiplierStage.line.multAfter)}
-            </motion.b>}
-          </>}
+  return <aside className="receipt settlement-show" data-testid="settlement" data-net={settlement.net}
+    data-final={final} aria-label={`第 ${settlement.turn} 月結算`}>
+    <header>
+      <div className="settlement-summary">
+        <span>第 {settlement.turn} 月結算</span>
+        <div className="settlement-passive">
+          {showPassive ? '實際被動收入' : '累計小計'} <span ref={tally} className={passive < 0 ? 'ink-red' : 'ink-teal'}>
+            <RollingNumber key={showPassive ? 'passive' : 'subtotal'} id="settlement-passive" value={passive}
+              format={signed} instant={showPassive} duration={rollDuration / 1000} initialValue={showPassive ? passive : 0}/>
+          </span>
+          <small className="settlement-mult" data-testid="settlement-mult">
+            {step && <>{multiplier(step.multBefore)} → </>}{multiplier(currentMultiplier ?? settlement.mult)}
+          </small>
+        </div>
       </div>
-      <div className={`settlement-deductions${final || elapsed >= expenseAt ? '' : ' settlement-pending'}`}>
-        <span>薪資 {signed(settlement.salary)}</span>
-        <span className="settlement-expense">總支出 {signed(-settlement.totalExpense)}</span>
-        {settlement.eventCash !== 0 && <span className={final || elapsed >= eventAt ? undefined : 'settlement-pending'}>事件 {signed(settlement.eventCash)}</span>}
-        {settlement.emergencyLoan > 0 && <strong className={`settlement-expense${final || elapsed >= loanAt ? '' : ' settlement-pending'}`}>⚠ 緊急信貸 {signed(settlement.emergencyLoan)}</strong>}
+      <GameButton id="btn-settlement-skip" onClick={advance}>
+        {final ? '關閉' : taps ? '跳過' : '加速 ▶▶'}
+      </GameButton>
+    </header>
+    <div className={`settlement-breakdown${showCash ? '' : ' settlement-pending'}`}>
+      <div className="settlement-deductions">
+        {cashLines.map(({ label, value }) => <span key={label}>{label}{' '}
+          <b className={value < 0 ? 'ink-red' : value > 0 ? 'ink-teal' : undefined}>
+            <RollingNumber value={showCash ? value : 0} format={signed} instant={final} duration={rollDuration / 1000}/>
+          </b>
+        </span>)}
+        {settlement.emergencyLoan > 0 && <span className="ink-red">緊急信貸 <b>{money(settlement.emergencyLoan)}</b></span>}
       </div>
-      <div className={`settlement-final${final ? '' : ' settlement-pending'}`}>
-        <strong className="stamp">本月淨 {signed(settlement.net)}</strong><small>結算現金 {money(settlement.cashAfter)}</small>
+      <div className="settlement-final">
+        <strong className={`${settlement.net < 0 ? 'ink-red' : 'ink-teal'}${final && !jump ? ' settlement-stamped' : ''}`}>
+          本月淨 <RollingNumber value={showCash ? settlement.net : 0} format={signed} instant={final} duration={rollDuration / 1000}/>
+        </strong>
+        <span>現金 {money(settlement.cashBefore)} → <RollingNumber id="settlement-cash" value={showCash ? settlement.cashAfter : settlement.cashBefore}
+          format={money} instant={final} duration={rollDuration / 1000}/></span>
       </div>
-    </motion.aside>}
-  </AnimatePresence>
+    </div>
+  </aside>
 }
