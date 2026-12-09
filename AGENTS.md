@@ -51,3 +51,8 @@ Cashflow Quest 團隊協作規則。本檔由製作人維護。
 
 - 專業領域內的低風險決策由該領域負責人自主決定。跨領域爭議由製作人裁決，並記錄於 `docs/DECISIONS.md`。
 - QA 可因未解的 P0／P1 缺陷阻擋本輪正式交付。
+
+## E2E port per worktree
+`playwright.config.ts` never reuses an existing server and fails loudly if its port is taken. Set `E2E_PORT` per worktree:
+cq-engine 5174, cq-frontend 5175, cq-design 5176, cq-qa 5177, cq-producer 5178 (main clone uses default 5173).
+Example: `E2E_PORT=5177 npx playwright test`.
