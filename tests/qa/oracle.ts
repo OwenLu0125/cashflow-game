@@ -37,14 +37,14 @@ export const SPEC = {
   marketOffers: 3, //                   BAL L39
   rerollBase: 200, //                   BAL L40：重抽 200，同月每次 +200
   rerollStep: 200,
-  creditSalaryMultiple: 3, //           BAL L41；GD L47
-  creditPassiveMultiple: 3,
+  creditSalaryMultiple: 1, //           BAL §2 信用額度（D-006 重新平衡）；GD §1
+  creditPassiveMultiple: 2,
   assetLoanRateBp: 50, //               BAL L42
   personalLoanStep: 1000, //            BAL L43
   personalLoanRateBp: 150,
   emergencyLoanStep: 1000, //           BAL L44
-  emergencyLoanRateBp: 300,
-  sellBasePct: 90, //                   BAL L45；GD L79
+  emergencyLoanRateBp: 800, //          BAL §2：緊急信貸 8%／月
+  sellBasePct: 75, //                   BAL §2 賣出價 75%；GD §3
   expenseFloorPct: 60, //               BAL L30；GD L43
   startMult: 1000, //                   BAL L46；GD §2 L53
 } as const
@@ -88,35 +88,35 @@ export interface CardSpec {
 const c = (x: CardSpec): CardSpec => x
 
 export const CARDS: Record<string, CardSpec> = {
-  H1: c({ id: 'H1', tag: 'property', tier: 1, price: 6000, downPct: 20, cashflow: 270 }),
-  H3: c({ id: 'H3', tag: 'property', tier: 1, price: 4000, downPct: 25, cashflow: 170, cycleCashflow: { boom: 1500 } }),
-  H2: c({ id: 'H2', tag: 'property', tier: 2, price: 15000, downPct: 20, cashflow: 700 }),
-  H5: c({ id: 'H5', tag: 'property', tier: 2, price: 12000, downPct: 20, cashflow: 400, synergy: { tag: 'property', amount: 80 } }),
-  H4: c({ id: 'H4', tag: 'property', tier: 3, price: 32000, downPct: 20, cashflow: 1550 }),
-  M1: c({ id: 'M1', tag: 'market', tier: 1, price: 3000, downPct: 100, cashflow: 80, multAdd: 100 }),
-  M2: c({ id: 'M2', tag: 'market', tier: 1, price: 5000, downPct: 100, cashflow: 330, cycleCashflow: { recession: 500 } }),
-  M5: c({ id: 'M5', tag: 'market', tier: 1, price: 5000, downPct: 100, cashflow: 250, ignoresCycle: true }),
+  H1: c({ id: 'H1', tag: 'property', tier: 1, price: 6000, downPct: 20, cashflow: 480 }),
+  H3: c({ id: 'H3', tag: 'property', tier: 1, price: 4000, downPct: 25, cashflow: 300, cycleCashflow: { boom: 1500 } }),
+  H2: c({ id: 'H2', tag: 'property', tier: 2, price: 15000, downPct: 20, cashflow: 1260 }),
+  H5: c({ id: 'H5', tag: 'property', tier: 2, price: 12000, downPct: 20, cashflow: 720, synergy: { tag: 'property', amount: 140 } }),
+  H4: c({ id: 'H4', tag: 'property', tier: 3, price: 32000, downPct: 20, cashflow: 2790 }),
+  M1: c({ id: 'M1', tag: 'market', tier: 1, price: 3000, downPct: 100, cashflow: 140, multAdd: 100 }),
+  M2: c({ id: 'M2', tag: 'market', tier: 1, price: 5000, downPct: 100, cashflow: 590, cycleCashflow: { recession: 500 } }),
+  M5: c({ id: 'M5', tag: 'market', tier: 1, price: 5000, downPct: 100, cashflow: 450, ignoresCycle: true }),
   M4: c({ id: 'M4', tag: 'market', tier: 2, price: 8000, downPct: 100, cashflow: 0, multTimes: 1200 }),
-  B1: c({ id: 'B1', tag: 'physical', tier: 1, price: 2500, downPct: 100, cashflow: 200 }),
-  B5: c({ id: 'B5', tag: 'physical', tier: 1, price: 2000, downPct: 100, cashflow: 130, synergy: { tag: 'physical', amount: 30 } }),
-  B2: c({ id: 'B2', tag: 'physical', tier: 2, price: 9000, downPct: 100, cashflow: 670 }),
-  B3: c({ id: 'B3', tag: 'physical', tier: 2, price: 16000, downPct: 50, cashflow: 1280 }),
-  B7: c({ id: 'B7', tag: 'physical', tier: 3, price: 45000, downPct: 30, cashflow: 2290 }),
-  D1: c({ id: 'D1', tag: 'digital', tier: 1, price: 1200, downPct: 100, cashflow: 80, synergy: { tag: 'digital', amount: 40 } }),
-  D2: c({ id: 'D2', tag: 'digital', tier: 1, price: 4000, downPct: 100, cashflow: 290 }),
-  D3: c({ id: 'D3', tag: 'digital', tier: 2, price: 10000, downPct: 100, cashflow: 470 }),
+  B1: c({ id: 'B1', tag: 'physical', tier: 1, price: 2500, downPct: 100, cashflow: 360 }),
+  B5: c({ id: 'B5', tag: 'physical', tier: 1, price: 2000, downPct: 100, cashflow: 230, synergy: { tag: 'physical', amount: 50 } }),
+  B2: c({ id: 'B2', tag: 'physical', tier: 2, price: 9000, downPct: 100, cashflow: 1200 }),
+  B3: c({ id: 'B3', tag: 'physical', tier: 2, price: 16000, downPct: 50, cashflow: 2300 }),
+  B7: c({ id: 'B7', tag: 'physical', tier: 3, price: 45000, downPct: 30, cashflow: 4120 }),
+  D1: c({ id: 'D1', tag: 'digital', tier: 1, price: 1200, downPct: 100, cashflow: 140, synergy: { tag: 'digital', amount: 70 } }),
+  D2: c({ id: 'D2', tag: 'digital', tier: 1, price: 4000, downPct: 100, cashflow: 520 }),
+  D3: c({ id: 'D3', tag: 'digital', tier: 2, price: 10000, downPct: 100, cashflow: 840 }),
   F1: c({ id: 'F1', tag: 'frugal', tier: 1, price: 800, downPct: 100, cashflow: 0, expenseReduction: 120, unique: true }),
   F2: c({ id: 'F2', tag: 'frugal', tier: 1, price: 400, downPct: 100, cashflow: 0, expenseReduction: 80, unique: true }),
   F3: c({ id: 'F3', tag: 'frugal', tier: 2, price: 5000, downPct: 100, cashflow: 0, expenseReduction: 150, multAdd: 50, unique: true }),
-  /** E11 老家車庫（BAL L101）：房產、月現金流 100、價格 2,000、無貸款。 */
-  G1: c({ id: 'G1', tag: 'property', tier: 0, price: 2000, downPct: 100, cashflow: 100 }),
+  /** E11 老家車庫（BAL §4 E11）：房產、月現金流 180、價格 2,000、無貸款。 */
+  G1: c({ id: 'G1', tag: 'property', tier: 0, price: 2000, downPct: 100, cashflow: 180 }),
 }
 
 /** 職業（BAL §1，第 23–27 行）。 */
 export const PROFESSIONS = {
-  nurse: { salary: 4000, expenseItems: [1000, 1400, 200], startingCash: 3000, digitalPct: 100 },
-  rider: { salary: 2600, expenseItems: [700, 1100], startingCash: 1000, digitalPct: 100 },
-  engineer: { salary: 5600, expenseItems: [1500, 1300, 600], startingCash: 3000, digitalPct: 125 },
+  nurse: { salary: 3000, expenseItems: [1000, 1400, 200], startingCash: 3000, digitalPct: 100 },
+  rider: { salary: 2350, expenseItems: [700, 1100], startingCash: 1000, digitalPct: 100 },
+  engineer: { salary: 3900, expenseItems: [1500, 1400, 600], startingCash: 3000, digitalPct: 125 },
 } as const
 
 export const sumOf = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0)
@@ -150,7 +150,7 @@ export function assetLoanPrincipal(card: CardSpec, cycle: Cycle): number {
   return Math.max(0, dealPrice(card, cycle) - downPayment(card, cycle))
 }
 
-/** 售價 = floor(原價 × 90% × 景氣賣價係數)（GD L79；BAL L45）。 */
+/** 售價 = floor(原價 × 75% × 景氣賣價係數)（GD §3；BAL §2；A10：公債景氣係數視為 100%，折價仍 75%）。 */
 export function sellPrice(card: CardSpec, cycle: Cycle): number {
   return floorDiv(card.price * SPEC.sellBasePct * sellPct(card, cycle), 10_000)
 }
@@ -199,7 +199,7 @@ export function totalInterest(loans: readonly LoanSpec[]): number {
   return sumOf(loans.map((l) => loanInterest(l.principal, l.rateBp)))
 }
 
-/** 信用額度 = 3 × 薪資 + 3 × 上次結算被動收入（GD L47；BAL L41）。 */
+/** 信用額度 = 1 × 薪資 + 2 × 上次結算「實際」被動收入（含景氣加成；GD §1、§8.1 A6／QA A-1；BAL §2）。 */
 export function creditLimit(salary: number, lastSettledPassive: number): number {
   return SPEC.creditSalaryMultiple * salary + SPEC.creditPassiveMultiple * lastSettledPassive
 }
@@ -393,8 +393,8 @@ export interface SettleResult {
 }
 
 /**
- * 完整一個月結算，依 GD §2 步驟 1–9。判定順序依 GD L35：先破產 → 再勝利 → 再回合上限。
- * 破產時不再做勝利檢查（見 A-2：偽碼字面順序可讓 won 覆寫 lost，QA 採流程圖 L35 的優先順序）。
+ * 完整一個月結算，依 GD §2 步驟 1–9。判定順序依 GD §8.1 QA A-2（破產優先）：先破產 → 再勝利 → 再回合上限。
+ * 破產時不再做勝利檢查（見 A-2：設計已確認破產優先）。
  */
 export function settle(input: SettleInput): SettleResult {
   const maxTurns = input.maxTurns ?? SPEC.maxTurns

@@ -259,18 +259,18 @@ describe('買入（GAME_DESIGN L78）：頭期 / 貸款 / 現金對照 oracle', 
     expect(r1.state.board).toHaveLength(1)
   })
 
-  it('信用額度不足以負擔資產貸款 → CREDIT_LIMIT（額度 3×薪資 + 3×上次被動，貸款合計）', () => {
-    // 護理師額度 12000；已借 10000 → 剩 2000；H3 平穩貸款 3000 > 2000
+  it('信用額度不足以負擔資產貸款 → CREDIT_LIMIT（額度 1×薪資 + 2×上次被動，貸款合計；BAL §2）', () => {
+    // 護理師額度 3000（1×3000 + 2×0）；已借 1000 → 剩 2000；H3 平穩貸款 3000 > 2000
     const s = craft(midGameBase(E, 'nurse'), (x) => {
       x.cash = 500_000
-      addPersonalLoan(x, 10_000)
+      addPersonalLoan(x, 1_000)
       x.market.offers = ['H3', null, null]
     })
     const r = E.dispatch(s, { type: 'BUY_OFFER', turn: s.turn, offerIndex: 0 })
     expect(r.error?.code).toBe('CREDIT_LIMIT')
-    // 剩 3000（已借 9000）剛好夠 → 可買（貸款合計 == 額度）
+    // 沒有其他貸款 → 剩 3000 剛好夠 → 可買（貸款合計 == 額度）
     const s2 = craft(s, (x) => {
-      x.loans[0].principal = 9000
+      x.loans = []
     })
     expect(E.dispatch(s2, { type: 'BUY_OFFER', turn: s2.turn, offerIndex: 0 }).error).toBeUndefined()
   })
@@ -296,7 +296,7 @@ describe('捨入方向（自訂 config：公開的 config 參數 + DEFAULT_CONFI
     expect(s.cash - r.state.cash).toBe(downPayment(spec, 'recession')) // 213（212.7125 進位）
     expect(r.state.loans[0].principal).toBe(assetLoanPrincipal(spec, 'recession')) // 637
     expect(totalInterest(r.state.loans)).toBe(4) // 637×50bp = 3.185 → 4
-    // 隔月賣出（衰退）：floor(1001×90%×80%) = 720.72 → 720；扣貸款 637 → +83
+    // 隔月賣出（衰退）：floor(1001×75%×80%) = 600.6 → 600；扣貸款 637 → −37
     const later = craft(r.state, (x) => {
       x.turn = 6
       x.lastSettledTurn = 5
@@ -304,7 +304,7 @@ describe('捨入方向（自訂 config：公開的 config 參數 + DEFAULT_CONFI
     const sold = E.dispatch(later, { type: 'SELL_ASSET', turn: 6, uid: later.board[0].uid }, cfg)
     expect(sold.error).toBeUndefined()
     expect(sold.state.cash - later.cash).toBe(saleProceeds(spec, 'recession', 637))
-    expect(sold.state.cash - later.cash).toBe(83)
+    expect(sold.state.cash - later.cash).toBe(-37)
   })
 })
 
@@ -319,7 +319,7 @@ describe('賣出（GAME_DESIGN L79）', () => {
   })
 
   for (const cy of CYCLES) {
-    it(`之後的月份於 ${cy} 賣出：售價 floor(原價×90%×係數) − 貸款 入帳，貸款消失`, () => {
+    it(`之後的月份於 ${cy} 賣出：售價 floor(原價×75%×係數) − 貸款 入帳，貸款消失`, () => {
       for (const id of ['H3', 'H1', 'H4', 'M5', 'B3', 'M1']) {
         const spec = cardOf(id)
         const s = craft(midGameBase(E, 'nurse'), (x) => {
@@ -339,16 +339,16 @@ describe('賣出（GAME_DESIGN L79）', () => {
     })
   }
 
-  it('餘額為負且現金不足 → 拒絕；現金剛好足夠 → 允許（衰退賣 H3：2880 − 3000 = −120）', () => {
+  it('餘額為負且現金不足 → 拒絕；現金剛好足夠 → 允許（衰退賣 H3：2400 − 3000 = −600）', () => {
     const mk = (cash: number): QaState =>
       craft(midGameBase(E, 'nurse'), (x) => {
         x.cash = cash
         x.cycle = { current: 'recession', next: 'recession', monthsInState: 3 }
         addAsset(x, 'H3', { boughtTurn: 2, withLoan: true })
       })
-    const poor = mk(119)
+    const poor = mk(599)
     expect(E.dispatch(poor, { type: 'SELL_ASSET', turn: poor.turn, uid: poor.board[0].uid }).error).toBeDefined()
-    const ok = mk(120)
+    const ok = mk(600)
     const r = E.dispatch(ok, { type: 'SELL_ASSET', turn: ok.turn, uid: ok.board[0].uid })
     expect(r.error).toBeUndefined()
     expect(r.state.cash).toBe(0)
@@ -356,33 +356,33 @@ describe('賣出（GAME_DESIGN L79）', () => {
 })
 
 describe('貸款與還款（BALANCE L43–44）', () => {
-  it('信貸以 1,000 為單位；額度（護理師 12,000）邊界：剛好等於可借，再 1,000 → CREDIT_LIMIT', () => {
+  it('信貸以 1,000 為單位；額度（護理師 3,000）邊界：剛好等於可借，再 1,000 → CREDIT_LIMIT', () => {
     const s = midGameBase(E, 'nurse')
-    expect(creditLimit(s.salary, s.lastSettledPassive)).toBe(12_000)
-    const r = E.dispatch(s, { type: 'TAKE_LOAN', turn: s.turn, amount: 12_000 })
+    expect(creditLimit(s.salary, s.lastSettledPassive)).toBe(3_000)
+    const r = E.dispatch(s, { type: 'TAKE_LOAN', turn: s.turn, amount: 3_000 })
     expect(r.error).toBeUndefined()
-    expect(r.state.cash - s.cash).toBe(12_000)
+    expect(r.state.cash - s.cash).toBe(3_000)
     const loan = r.state.loans[0]
     expect(loan.kind).toBe('personal')
     expect(loan.rateBp).toBe(150)
-    expect(loan.principal).toBe(12_000)
+    expect(loan.principal).toBe(3_000)
     const r2 = E.dispatch(r.state, { type: 'TAKE_LOAN', turn: s.turn, amount: 1000 })
     expect(r2.error?.code).toBe('CREDIT_LIMIT')
     expect(r2.state).toBe(r.state)
   })
 
-  it('額度隨「上次結算被動收入」上升 3 倍', () => {
+  it('額度隨「上次結算被動收入」上升 2 倍（1×3000 + 2×1000 = 5000）', () => {
     const s = craft(midGameBase(E, 'nurse'), (x) => {
       x.lastSettledPassive = 1000
     })
-    expect(E.dispatch(s, { type: 'TAKE_LOAN', turn: s.turn, amount: 15_000 }).error).toBeUndefined()
-    expect(E.dispatch(s, { type: 'TAKE_LOAN', turn: s.turn, amount: 16_000 }).error?.code).toBe('CREDIT_LIMIT')
+    expect(E.dispatch(s, { type: 'TAKE_LOAN', turn: s.turn, amount: 5_000 }).error).toBeUndefined()
+    expect(E.dispatch(s, { type: 'TAKE_LOAN', turn: s.turn, amount: 6_000 }).error?.code).toBe('CREDIT_LIMIT')
   })
 
   it('借了馬上還：現金與貸款回到原狀（沒有套利）', () => {
     const s = midGameBase(E, 'rider')
-    const a = must(E, s, { type: 'TAKE_LOAN', turn: s.turn, amount: 3000 })
-    const b = must(E, a, { type: 'REPAY_LOAN', turn: s.turn, loanId: a.loans[0].id, amount: 3000 })
+    const a = must(E, s, { type: 'TAKE_LOAN', turn: s.turn, amount: 2000 })
+    const b = must(E, a, { type: 'REPAY_LOAN', turn: s.turn, loanId: a.loans[0].id, amount: 2000 })
     expect(b.cash).toBe(s.cash)
     expect(b.loans).toEqual([])
   })
@@ -445,16 +445,16 @@ describe('重抽市場（BALANCE L40）', () => {
 })
 
 describe('資產板排序與複利倍率（GAME_DESIGN L72）', () => {
-  it('MOVE_ASSET 改變順序會改變被動收入：[M1,M4] vs [M4,M1]（105 vs 104）', () => {
+  it('MOVE_ASSET 改變順序會改變被動收入：[M1,M4] vs [M4,M1]（184 vs 182）', () => {
     const passive = E.mod.passiveIncome as (s: QaState) => number
     const s = craft(midGameBase(E, 'nurse'), (x) => {
       addAsset(x, 'M1')
       addAsset(x, 'M4')
     })
-    expect(passive(s)).toBe(105)
+    expect(passive(s)).toBe(184) // 140×1320/1000 = 184.8
     const moved = must(E, s, { type: 'MOVE_ASSET', turn: s.turn, uid: s.board[1].uid, toIndex: 0 })
     expect(moved.board.map((a) => a.cardId)).toEqual(['M4', 'M1'])
-    expect(passive(moved)).toBe(104)
+    expect(passive(moved)).toBe(182) // 140×1300/1000
     expect(moved.cash).toBe(s.cash)
   })
 })
@@ -504,9 +504,9 @@ describe('selectors 對照 oracle', () => {
     expect(pv.enabled).toBe(true)
     expect(pv.downPayment).toBe(downPayment(cardOf('B5'), 'stable'))
     expect(pv.loan).toBe(0)
-    expect(pv.passiveBefore).toBe(200)
-    // 買 B5 後：B1 200（B1 沒有協同）+ B5 130 + 30（每張其他實體 +30）= 360
-    expect(pv.passiveAfter).toBe(360)
+    expect(pv.passiveBefore).toBe(360)
+    // 買 B5 後：B1 360（B1 沒有協同）+ B5 230 + 50（每張其他實體 +50）= 640
+    expect(pv.passiveAfter).toBe(640)
     const bought = must(E, s, { type: 'BUY_OFFER', turn: s.turn, offerIndex: 0 })
     expect(sel('passiveIncome')(bought)).toBe(pv.passiveAfter)
     const pv4 = sel('previewBuy')(s, 1) as { loan: number }
@@ -568,22 +568,22 @@ describe('每月結算 vs oracle（GAME_DESIGN §2 步驟 1–9；D-005）', () 
     return post
   }
 
-  const eqBoard = ['B1', 'B2', 'B3'] // 基準被動 200+670+1280 = 2150
+  const eqBoard = ['B1', 'B2'] // 基準被動 360+1200 = 1560 = 護理師支出下限（2600−1040）
   const setEq = (x: QaState, delta: number): void => {
     for (const id of eqBoard) addAsset(x, id, { boughtTurn: 2 })
     ;(x as unknown as { expenseDelta: number }).expenseDelta = delta
   }
 
-  it('護理師第 1 月：4400，turn → 2，log 1 筆', () => {
+  it('護理師第 1 月：3400，turn → 2，log 1 筆', () => {
     const s = E.createGame('qa-first', { professionId: 'nurse' })
     const post = expectSettlementMatchesOracle(s, 'first')
-    expect(post.cash).toBe(4400)
+    expect(post.cash).toBe(3400)
     expect(post.turn).toBe(2)
     expect(post.log).toHaveLength(1)
   })
 
   it('邊界：基準被動收入 == 總支出 → 達標並連勝 +1（≥ 而非 >）', () => {
-    const s = craft(midGameBase(E, 'nurse'), (x) => setEq(x, -450))
+    const s = craft(midGameBase(E, 'nurse'), (x) => setEq(x, -1040))
     const post = expectSettlementMatchesOracle(s, 'equality')
     expect(post.winStreak).toBe(1)
     expect(post.status.kind).toBe('playing')
@@ -591,7 +591,7 @@ describe('每月結算 vs oracle（GAME_DESIGN §2 步驟 1–9；D-005）', () 
 
   it('連勝 1 → 2 且達標 → won', () => {
     const s = craft(midGameBase(E, 'nurse'), (x) => {
-      setEq(x, -450)
+      setEq(x, -1040)
       x.winStreak = 1
     })
     const post = expectSettlementMatchesOracle(s, 'won')
@@ -601,7 +601,7 @@ describe('每月結算 vs oracle（GAME_DESIGN §2 步驟 1–9；D-005）', () 
 
   it('差 1 元 → 不達標，連勝歸零', () => {
     const s = craft(midGameBase(E, 'nurse'), (x) => {
-      setEq(x, -449)
+      setEq(x, -1039)
       x.winStreak = 1
     })
     const post = expectSettlementMatchesOracle(s, 'miss-by-1')
@@ -612,13 +612,13 @@ describe('每月結算 vs oracle（GAME_DESIGN §2 步驟 1–9；D-005）', () 
   it('D-005：繁榮的額外收入不計入勝利判定，但現金照收', () => {
     const s = craft(midGameBase(E, 'rider'), (x) => {
       x.cycle = { current: 'boom', next: 'boom', monthsInState: 3 }
-      ;(x as unknown as { expenseDelta: number }).expenseDelta = -720
+      ;(x as unknown as { expenseDelta: number }).expenseDelta = 100 // 支出 1900：基準 1860 < 1900 ≤ 繁榮實收 2010
       for (const id of ['H3', 'B2', 'B1']) addAsset(x, id, { boughtTurn: 2 })
       x.winStreak = 1
     })
     const post = expectSettlementMatchesOracle(s, 'boom-baseline')
-    expect(post.lastSettlement!.passive).toBe(1125)
-    expect(post.lastSettlement!.baselinePassive).toBe(1040)
+    expect(post.lastSettlement!.passive).toBe(2010)
+    expect(post.lastSettlement!.baselinePassive).toBe(1860)
     expect(post.status.kind).toBe('playing')
     expect(post.winStreak).toBe(0)
   })
@@ -626,35 +626,35 @@ describe('每月結算 vs oracle（GAME_DESIGN §2 步驟 1–9；D-005）', () 
   it('D-005：衰退減收不影響達標', () => {
     const s = craft(midGameBase(E, 'rider'), (x) => {
       x.cycle = { current: 'recession', next: 'recession', monthsInState: 3 }
-      ;(x as unknown as { expenseDelta: number }).expenseDelta = -720
+      ;(x as unknown as { expenseDelta: number }).expenseDelta = 100 // 支出 1900：基準 2150 ≥ 1900 > 衰退實收 1855
       for (const id of ['M2', 'B2', 'B1']) addAsset(x, id, { boughtTurn: 2 })
     })
     const post = expectSettlementMatchesOracle(s, 'recession-baseline')
     expect(post.winStreak).toBe(1)
   })
 
-  it('利息計入總支出並影響達標（24000@50 → 利息 120 剛好達標；24001 → 121 不達標）', () => {
+  it('利息計入總支出並影響達標（70000@50 → 利息 350 剛好達標；70001 → 351 不達標；基準 2150、支出 1800）', () => {
     const mk = (principal: number): QaState =>
       craft(midGameBase(E, 'rider'), (x) => {
-        ;(x as unknown as { expenseDelta: number }).expenseDelta = -720
+        ;(x as unknown as { expenseDelta: number }).expenseDelta = 0
         for (const id of ['M2', 'B2', 'B1']) addAsset(x, id, { boughtTurn: 2 })
         addPersonalLoan(x, principal, 50)
         x.lastSettledPassive = 100_000
       })
-    expect(expectSettlementMatchesOracle(mk(24_000), 'int-eq').winStreak).toBe(1)
-    expect(expectSettlementMatchesOracle(mk(24_001), 'int-miss').winStreak).toBe(0)
+    expect(expectSettlementMatchesOracle(mk(70_000), 'int-eq').winStreak).toBe(1)
+    expect(expectSettlementMatchesOracle(mk(70_001), 'int-miss').winStreak).toBe(0)
   })
 
-  it('緊急信貸：現金 < 0 且額度夠 → 以 1000 為單位自動借（利率 300bp）', () => {
+  it('緊急信貸：現金 < 0 且額度夠 → 以 1000 為單位自動借（利率 800bp）', () => {
     const s = craft(midGameBase(E, 'nurse'), (x) => {
       x.cash = 100
       ;(x as unknown as { expenseDelta: number }).expenseDelta = 2000
     })
     const post = expectSettlementMatchesOracle(s, 'emergency')
-    expect(post.cash).toBe(500)
+    expect(post.cash).toBe(500) // 100 + 3000 − 4600 = −1500 → 借 2000
     const em = post.loans.find((l) => l.kind === 'emergency')
-    expect(em?.principal).toBe(1000)
-    expect(em?.rateBp).toBe(300)
+    expect(em?.principal).toBe(2000)
+    expect(em?.rateBp).toBe(800)
   })
 
   const brokeBase = (x: QaState, principal: number, lastPassive: number): void => {
@@ -665,28 +665,28 @@ describe('每月結算 vs oracle（GAME_DESIGN §2 步驟 1–9；D-005）', () 
   }
 
   it('破產：現金 < 0 且信用額度不足 → lost/bankrupt', () => {
-    const s = craft(midGameBase(E, 'nurse'), (x) => brokeBase(x, 12_000, 0))
+    const s = craft(midGameBase(E, 'nurse'), (x) => brokeBase(x, 3_000, 0))
     const post = expectSettlementMatchesOracle(s, 'bankrupt')
     expect(post.status).toMatchObject({ kind: 'lost', reason: 'bankrupt' })
     expect(post.phase).toBe('ended')
   })
 
-  it('信用額度用「上次結算被動收入」：400 → 13200，同局面不破產', () => {
-    const s = craft(midGameBase(E, 'nurse'), (x) => brokeBase(x, 12_000, 400))
+  it('信用額度用「上次結算被動收入」：400 → 額度 3800；1800 + 緊急 2000 = 3800 不破產', () => {
+    const s = craft(midGameBase(E, 'nurse'), (x) => brokeBase(x, 1_800, 400))
     const post = expectSettlementMatchesOracle(s, 'credit-by-last-passive')
     expect(post.status.kind).toBe('playing')
   })
 
   it('邊界：貸款合計剛好等於額度仍可借；多 1 元就破產', () => {
-    const ok = craft(midGameBase(E, 'nurse'), (x) => brokeBase(x, 11_000, 0))
+    const ok = craft(midGameBase(E, 'nurse'), (x) => brokeBase(x, 1_000, 0))
     expect(expectSettlementMatchesOracle(ok, 'limit-eq').status.kind).toBe('playing')
-    const bad = craft(midGameBase(E, 'nurse'), (x) => brokeBase(x, 11_001, 0))
+    const bad = craft(midGameBase(E, 'nurse'), (x) => brokeBase(x, 1_001, 0))
     expect(expectSettlementMatchesOracle(bad, 'limit+1').status).toMatchObject({ kind: 'lost', reason: 'bankrupt' })
   })
 
   it('優先順序：破產 > 勝利', () => {
     const s = craft(midGameBase(E, 'nurse'), (x) => {
-      setEq(x, -450)
+      setEq(x, -1040)
       x.cash = -20_000
       x.winStreak = 1
     })
@@ -703,11 +703,11 @@ describe('每月結算 vs oracle（GAME_DESIGN §2 步驟 1–9；D-005）', () 
 
   it('第 24 月剛好湊滿連續 2 回合 → won（不是 timeout）；第 24 月同時破產 → bankrupt', () => {
     const w = craft(midGameBase(E, 'nurse', 24), (x) => {
-      setEq(x, -450)
+      setEq(x, -1040)
       x.winStreak = 1
     })
     expect(expectSettlementMatchesOracle(w, 'won-on-24').status.kind).toBe('won')
-    const b = craft(midGameBase(E, 'nurse', 24), (x) => brokeBase(x, 12_000, 0))
+    const b = craft(midGameBase(E, 'nurse', 24), (x) => brokeBase(x, 3_000, 0))
     expect(expectSettlementMatchesOracle(b, 'bankrupt-on-24').status).toMatchObject({ kind: 'lost', reason: 'bankrupt' })
   })
 
@@ -717,10 +717,10 @@ describe('每月結算 vs oracle（GAME_DESIGN §2 步驟 1–9；D-005）', () 
       addAsset(x, 'D2', { boughtTurn: 2 })
     })
     const post = expectSettlementMatchesOracle(s, 'engineer-digital')
-    expect(post.lastSettlement!.passive).toBe(512)
+    expect(post.lastSettlement!.passive).toBe(912) // D1 (140+70)×1.25=262 + D2 520×1.25=650
   })
 
-  it('事件數字：E12 稅務 = −floor(上次被動×10%)；E01 = +1×薪資（以真實引擎抽到事件為準）', () => {
+  it('事件數字：E12 稅務 = −floor(上次被動×10%)；E01 = +2000（固定）（以真實引擎抽到事件為準）', () => {
     // 從真實遊戲抽樣：任何出現的 E01 / E12 事件現金值需符合 BALANCE §4
     let seen01 = 0
     let seen12 = 0
@@ -735,7 +735,7 @@ describe('每月結算 vs oracle（GAME_DESIGN §2 步驟 1–9；D-005）', () 
         if (r.error) break
         s = r.state
         if (s.event?.eventId === 'E01') {
-          expect(s.event.cash).toBe(s.salary)
+          expect(s.event.cash).toBe(2000)
           seen01++
         }
         if (s.event?.eventId === 'E12') {
@@ -776,7 +776,7 @@ describe('遊戲結束後 / 冪等', () => {
     expect(r2.error).toBeDefined()
     expect(r2.state).toBe(r1.state)
     expect(r1.state.log).toHaveLength(1)
-    expect(r1.state.cash).toBe(4400)
+    expect(r1.state.cash).toBe(3400)
   })
 
   it('同一個 requestId 在同回合重送 → DUPLICATE_REQUEST；跨回合可再用', () => {
@@ -803,5 +803,26 @@ describe('遊戲結束後 / 冪等', () => {
     expect(b).toEqual(a)
     expect(totalDebt(a)).toBeGreaterThan(0)
     expect(clone(a)).toEqual(a)
+  })
+})
+
+describe('B-7（D-006）：引擎設定中的單一事件上限', () => {
+  type Eff = { type: string; amount?: number; payouts?: number[]; cost?: number }
+  type Ev = { id: string; effects?: Eff[]; options?: { effects: Eff[] }[] }
+  it('一次性毛額收益 ≤ 最低月薪職業的月薪；永久支出變動 ≤ +200', () => {
+    const cfg = E.mod.DEFAULT_CONFIG as { professions: { salary: number }[]; events: Ev[] }
+    const minSalary = Math.min(...cfg.professions.map((p) => p.salary))
+    expect(minSalary).toBe(2350) // BALANCE §1（PR #10 @ 8b2f15c）
+    let maxGain = 0
+    for (const ev of cfg.events) {
+      const effects = [...(ev.effects ?? []), ...(ev.options ?? []).flatMap((o) => o.effects)]
+      for (const f of effects) {
+        if (f.type === 'cash' && (f.amount ?? 0) > 0) maxGain = Math.max(maxGain, f.amount!)
+        if (f.type === 'gamble') maxGain = Math.max(maxGain, ...(f.payouts ?? [])) // 毛額：不扣投入
+        if (f.type === 'expensePermanent') expect(f.amount ?? 0, `${ev.id} 永久支出`).toBeLessThanOrEqual(200)
+      }
+    }
+    expect(maxGain).toBeGreaterThan(0)
+    expect(maxGain, '最大一次性毛額收益').toBeLessThanOrEqual(minSalary)
   })
 })
