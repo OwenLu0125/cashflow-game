@@ -115,7 +115,7 @@ export const CARDS: Record<string, CardSpec> = {
 /** 職業（BAL §1，第 23–27 行）。 */
 export const PROFESSIONS = {
   nurse: { salary: 3000, expenseItems: [1000, 1400, 200], startingCash: 3000, digitalPct: 100 },
-  rider: { salary: 2325, expenseItems: [700, 1100], startingCash: 1000, digitalPct: 100 },
+  rider: { salary: 2350, expenseItems: [700, 1100], startingCash: 1000, digitalPct: 100 },
   engineer: { salary: 3900, expenseItems: [1500, 1400, 600], startingCash: 3000, digitalPct: 125 },
 } as const
 

@@ -197,7 +197,7 @@ describe('oracle：利息與信用額度（GD L44、L47、§2 步驟 4）', () =
     expect(creditLimit(3000, 1000)).toBe(5000) // 3000 + 2×1000
     expect(creditLimit(PROFESSIONS.rider.salary, 0)).toBe(PROFESSIONS.rider.salary)
     expect(creditLimit(3900, 0)).toBe(3900) // 工程師
-    expect(creditLimit(2325, 123)).toBe(2571) // 2325 + 246
+    expect(creditLimit(2350, 123)).toBe(2596) // 2350 + 246
   })
 })
 
@@ -319,7 +319,7 @@ describe('oracle：支出與淨月現金流（GD L43–48）', () => {
 
   it('淨月現金流 = 薪資 + 被動收入 − 總支出', () => {
     expect(monthlyNet(3000, 0, 2600)).toBe(400) // 護理師空板
-    expect(monthlyNet(2325, 0, 1800)).toBe(525) // 外送騎士（BAL §1 薪資 2,325）
+    expect(monthlyNet(2350, 0, 1800)).toBe(550) // 外送騎士（BAL §1 薪資 2,350）
     expect(monthlyNet(3900, 0, 3500)).toBe(400) // 工程師
     // 護理師 + H1（貸款 4800 → 利息 24）：3000 + 480 − (2600 + 24) = 856
     expect(monthlyNet(3000, 480, 2600 + loanInterest(4800, 50))).toBe(856)
@@ -329,7 +329,7 @@ describe('oracle：支出與淨月現金流（GD L43–48）', () => {
 describe('oracle：事件數字（BAL §4）', () => {
   it('E02 加薪 5%，floor 到 10 元', () => {
     expect(raisedSalary(3000)).toBe(3150)
-    expect(raisedSalary(2325)).toBe(2440) // 2441.25 → 2441 → 2440
+    expect(raisedSalary(2350)).toBe(2460) // 2467.5 → 2467 → 2460
     expect(raisedSalary(3900)).toBe(4090) // 4095 → 4090
     expect(raisedSalary(3333)).toBe(3490) // 3333×1.05=3499.65 → 3499 → 3490
   })
@@ -638,6 +638,7 @@ describe('oracle：資料表與 docs/BALANCE.md 一致（偵測文件漂移）',
   it('B-7：最大一次性毛額收益（E01、E10 最高返還）≤ 最低月薪職業的月薪；文件所寫的月薪等於 oracle', () => {
     const minSalary = Math.min(...Object.values(PROFESSIONS).map((p) => p.salary))
     expect(doc).toContain(`現為外送騎士 ${minSalary.toLocaleString('en-US')}`)
+    expect(minSalary, 'PR #10 8b2f15c：外送騎士月薪 2,350 即 B-7 上限').toBe(2350)
     const e01 = Number(/\| E01 \|[^\n]*現金 \+([\d,]+)/.exec(doc)?.[1].replace(',', ''))
     const e10 = /\| E10 \|[^\n]*隨機返還 ([\d／,]+)/.exec(doc)?.[1].split('／').map((x) => Number(x.replace(',', '')))
     expect(e01).toBe(2000)
