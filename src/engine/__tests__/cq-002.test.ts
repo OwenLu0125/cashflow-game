@@ -75,17 +75,16 @@ describe('CQ-002 maxRepay', () => {
     expect(maxRepayAmount(loan(4000), 999)).toBe(0)
   })
 
-  it('seed 6004, turn 7: advertised maxRepay is 3,000 and dispatch accepts it, not 3,720', () => {
-    const s = playRandomTo(6004, 7, 5)
-    expect(s.turn).toBe(7)
-    expect(s.phase).toBe('action')
-    expect(s.cash).toBe(3720)
-    const loan = s.loans.find((l) => l.kind === 'personal')
-    expect(loan?.principal).toBe(4000)
-    const rp = availableActions(s).repayable.find((x) => x.loanId === loan!.id)!
+  it('CQ-002 repro state (originally seed 6004, turn 7): cash 3,720 + personal loan 4,000 → maxRepay 3,000', () => {
+    // The seed-6004 random game no longer reaches this exact state after the Sprint 1 rebalance (D-006),
+    // so the reported state (turn 7, cash 3,720, personal loan L1 = 4,000) is constructed directly.
+    const s = structuredClone(createGame(6004, { professionId: 'nurse' })) as GameState
+    s.cash = 3720
+    s.loans = [{ id: 'L1', kind: 'personal', principal: 4000, rateBp: 150, assetUid: null }]
+    const rp = availableActions(s).repayable.find((x) => x.loanId === 'L1')!
     expect(rp.maxRepay).toBe(3000)
-    expect(dispatch(s, { type: 'REPAY_LOAN', turn: 7, loanId: loan!.id, amount: 3720 }).error?.code).toBe('INVALID_ACTION')
-    expect(dispatch(s, { type: 'REPAY_LOAN', turn: 7, loanId: loan!.id, amount: 3000 }).error).toBeUndefined()
+    expect(dispatch(s, { type: 'REPAY_LOAN', turn: s.turn, loanId: 'L1', amount: 3720 }).error?.code).toBe('INVALID_ACTION')
+    expect(dispatch(s, { type: 'REPAY_LOAN', turn: s.turn, loanId: 'L1', amount: 3000 }).error).toBeUndefined()
   })
 
   it('advertised limits match dispatch: maxRepay, maxBorrow, buy, sell, reroll', () => {

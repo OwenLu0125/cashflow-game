@@ -4,7 +4,7 @@
  */
 import type { GameConfig } from '../types.ts'
 
-export const CONFIG_VERSION = 'sprint1-balance-2026-12-05'
+export const CONFIG_VERSION = 'sprint1-rebalance-2026-12-05'
 
 export const CONSTANTS: Omit<GameConfig, 'version' | 'professions' | 'cards' | 'events'> = {
   maxTurns: 24,
@@ -13,11 +13,11 @@ export const CONSTANTS: Omit<GameConfig, 'version' | 'professions' | 'cards' | '
   marketOffers: 3,
   rerollBaseCost: 200,
   rerollStepCost: 200,
-  creditLimit: { salaryMultiple: 3, passiveMultiple: 3 },
+  creditLimit: { salaryMultiple: 1, passiveMultiple: 2 },
   assetLoanRateBp: 50,
   personalLoan: { step: 1000, rateBp: 150 },
-  emergencyLoan: { step: 1000, rateBp: 300 },
-  sellBasePct: 90,
+  emergencyLoan: { step: 1000, rateBp: 800 },
+  sellBasePct: 75,
   expenseFloorPct: 60,
   cycles: {
     stable: { buyPct: 100, sellPct: 100 },

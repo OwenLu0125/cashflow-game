@@ -136,12 +136,12 @@ describe('win & lose', () => {
   })
   it('negative cash is covered by an emergency loan in 1,000 steps when credit allows', () => {
     const s = structuredClone(newGame('em', { professionId: 'engineer' })) as GameState
-    s.cash = -5_000
+    s.cash = -2_000 // engineer nets +400/month; credit limit = 1 × 3,900 → 2,000 emergency loan fits
     const r = ok(s, { type: 'END_TURN', turn: 1 })
     expect(r.status.kind).toBe('playing')
     expect(r.cash).toBeGreaterThanOrEqual(0)
     expect(r.lastSettlement!.emergencyLoan % 1000).toBe(0)
-    expect(r.loans.find((l) => l.kind === 'emergency')?.rateBp).toBe(300)
+    expect(r.loans.find((l) => l.kind === 'emergency')?.rateBp).toBe(800)
   })
 })
 

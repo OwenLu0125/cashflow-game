@@ -14,7 +14,49 @@ Seeds are `sim-0 … sim-999` per profession, and policy randomness uses its own
 - **endTurnOnly**: never acts. For choice events it declines (B) where possible; for E09 it takes A.
 - **arbitrage + max leverage**: in recession it buys the lowest-down-payment, most expensive offer and borrows personal loans for the down payment up to the credit limit. In boom it sells every asset whose sale price is above its purchase price. Otherwise it plays like reasonable.
 
-## Results: 1,000 games per profession per policy (measured 2026-12-05)
+## Results after Sprint 1 rebalance (`CONFIG_VERSION = sprint1-rebalance-2026-12-05`, = PR #10 @ 8b2f15c)
+
+Measured 2026-12-09, 1,000 games per profession per policy (`node --experimental-strip-types src/engine/scripts/run-sim.ts 1000`, seeds `sim-0…sim-999`). `bankrupt` is a count out of 1,000.
+
+| policy | profession | win % | timeout | bankrupt | avg turns | avg win turn | max cash | max net worth | avg final NW |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| reasonable | nurse | 42.8% | 441 | 131 | 20.16 | 20.34 | 24839 | 39746 | 19357 |
+| reasonable | rider | 49.4% | 286 | 220 | 17.89 | 18.75 | 19973 | 33597 | 13014 |
+| reasonable | engineer | 41.2% | 520 | 68 | 21.65 | 20.86 | 31577 | 50492 | 24228 |
+| random | nurse | 3.7% | 801 | 162 | 21.79 | 21.70 | 34423 | 42470 | 15020 |
+| random | rider | 8.9% | 663 | 248 | 20.27 | 20.97 | 33238 | 42088 | 11194 |
+| random | engineer | 3.0% | 862 | 108 | 22.63 | 22.13 | 42029 | 55296 | 18477 |
+| endTurnOnly | nurse | 0.0% | 729 | 271 | 22.01 | — | 25620 | 25620 | 3612 |
+| endTurnOnly | rider | 0.0% | 658 | 342 | 20.39 | — | 24920 | 24920 | 3616 |
+| endTurnOnly | engineer | 0.0% | 788 | 212 | 22.50 | — | 28300 | 28300 | 4921 |
+| arbitrage | nurse | 43.7% | 419 | 144 | 19.48 | 19.49 | 23380 | 37904 | 18865 |
+| arbitrage | rider | 51.9% | 250 | 231 | 17.34 | 18.35 | 18808 | 32069 | 12636 |
+| arbitrage | engineer | 44.1% | 485 | 74 | 21.32 | 20.60 | 36922 | 50492 | 24763 |
+
+Averaged over the three professions (win % / bankrupt %): reasonable **44.5 / 14.0**; random 5.2 / 17.3; endTurnOnly 0.0 / 27.5; arbitrage 46.6 / 15.0.
+
+### D-006 gate: **PASS** (approved by producer)
+| check | threshold | measured | status |
+| --- | --- | --- | --- |
+| reasonable avg win | 40–55 % | 44.5 % | ✅ |
+| reasonable avg bankruptcy | 10–20 % | 14.0 % | ✅ |
+| rider reasonable bankruptcy | ≤ 22 % | **22.0 %** (220/1000) | ✅ on the cap |
+| random win, any profession | ≤ 15 % | max 8.9 % (rider) | ✅ |
+| endTurnOnly win | 0 % | 0 % | ✅ |
+| avg winning month (reasonable) | 18–21 | 20.3 / 18.8 / 20.9 | ✅ |
+
+Versus designer numbers (BALANCE §7 @ 8b2f15c, engine sim): reasonable nurse 43/13, rider 49/22, engineer 41/7, avg 44/14. Engine measured 42.8/13.1, 49.4/22.0, 41.2/6.8, avg 44.5/14.0 — matches within rounding (≤ 0.5 pt).
+
+### Known deviations (Sprint 1, accepted)
+- Rider reasonable bankruptcy **22.0 %**, exactly at the producer cap ≤ 22 %.
+- Engineer reasonable bankruptcy ~**7 %** (below the 10–20 % per-profession ideal; three-profession average 14 % is in range).
+- QA greedy engineer win rate ~**67 %** (slightly above the 55–65 % secondary target; QA greedy average 63 % meets it).
+
+### Fixtures under the rebalanced config
+- `WIN_FIXTURE_SEED = fixture-win-130` (rider; `oneTurnBeforeWinFixture`, winStreak 1, `END_TURN` wins).
+- `nearBankruptFixture` = seed `fixture-bk-3` (rider, month 12, E04 −1,300 drawn; `END_TURN` ends `lost/bankrupt`).
+
+## Previous results (pre-rebalance, v0 config)
 
 | policy | profession | win % | timeout | bankrupt | avg turns | avg win turn | max cash | max net worth | avg final NW |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
