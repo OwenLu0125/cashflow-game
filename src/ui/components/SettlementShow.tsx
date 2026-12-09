@@ -28,21 +28,18 @@ export function FlyingIncome({ cashflow, source, target, elapsed, duration }: {
   useLayoutEffect(() => {
     const token = ref.current
     const fill = target.current
-    const meter = fill?.parentElement
-    const panel = meter?.closest('.break-free')
-    if (!token || !fill || !meter || !panel || !source.current) return
+    const panel = fill?.closest('.break-free')
+    if (!token || !fill || !panel || !source.current) return
     const tip = fill.getBoundingClientRect()
-    const track = meter.getBoundingClientRect()
-    const landingY = track.top + track.height / 2
-    const entryX = Math.max(tip.right, track.right - token.offsetWidth / 2)
+    // At zero width, the fill's right edge is also the track's inner left edge.
+    const landingX = tip.right
+    const landingY = tip.top + tip.height / 2
     const entryY = panel.getBoundingClientRect().bottom + token.offsetHeight / 2
-    const from = visibleAnchor(source.current) ?? { x: entryX, y: entryY }
-    const landing = { transform: `translate(${tip.right}px, ${landingY}px) scale(.45)`, opacity: .8 }
-    // Approach along the track so the chip finishes at the fill tip, clear of the HUD above it.
+    const from = visibleAnchor(source.current) ?? { x: landingX, y: entryY }
+    const landing = { transform: `translate(${landingX}px, ${landingY}px) scale(.45)`, opacity: .8 }
     const flight = token.animate([
       { transform: `translate(${from.x}px, ${from.y}px) scale(1)`, opacity: 1, offset: 0 },
-      { transform: `translate(${entryX}px, ${entryY}px) scale(.8)`, opacity: 1, offset: .45 },
-      { transform: `translate(${entryX}px, ${landingY}px) scale(.65)`, opacity: 1, offset: .68, easing: 'ease-out' },
+      { transform: `translate(${landingX}px, ${entryY}px) scale(.8)`, opacity: 1, offset: .45, easing: 'ease-out' },
       { ...landing, offset: .87 },
       { ...landing, offset: 1 },
     ], { duration, fill: 'both' })

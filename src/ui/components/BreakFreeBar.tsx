@@ -12,7 +12,7 @@ export function BreakFreeBar({ view, instant, fillRef, replay }: {
   const { winStreak, winStreakTarget, economyBonus, settlement } = view
   const progressBps = replay && !replay.waiting ? replay.progressAfter : view.progressBps
   const meterInstant = instant || replay?.waiting
-  const showLanding = replay && !replay.waiting && replay.progressAfter === view.progressBps
+  const showLanding = replay && !replay.waiting
   const { baselinePassive, totalExpense, interest, expenses, mult } = settlement
   return <section className={`break-free ${progressBps >= 10000 ? 'over-goal' : ''} ${meterInstant ? 'meter-instant' : ''}`} aria-label="破圈進度">
     <div className="progress-top">
