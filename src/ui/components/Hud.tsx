@@ -35,7 +35,12 @@ export function EconomyCard({ economy }: { economy: GameView['economy'] }) {
   </section>
 }
 
-export function Hud({ view, speed, cycleSpeed }: { view: GameView; speed: number; cycleSpeed: () => void }) {
+export function Hud({ view, speed, cycleSpeed, settlementVisible }: {
+  view: GameView
+  speed: number
+  cycleSpeed: () => void
+  settlementVisible: boolean
+}) {
   const { turn, maxTurns, economy, profession, cash } = view
   return <header className="hud">
     <div className="hud-turn"><span>第 </span><b data-testid="hud-turn" data-value={turn}>{turn}</b><span> / {maxTurns} 月</span></div>
@@ -44,8 +49,8 @@ export function Hud({ view, speed, cycleSpeed }: { view: GameView; speed: number
       <span>→ <span className="next-label">下月 </span></span><span className={economy.next}>{economyNames[economy.next]}{economyGlyphs[economy.next]}</span>
     </div>
     <div className="cash" title="目前可用現金"><span className="cash-label">現金</span>
-      <RollingNumber id="hud-cash" value={cash} format={money} instant={!speed}/>
-      {!!speed && <MoneyPopups cash={cash}/>}
+      <RollingNumber id="hud-cash" value={cash} format={money} instant={!speed || settlementVisible}/>
+      {!!speed && !settlementVisible && <MoneyPopups cash={cash}/>}
     </div>
     <span className="profession-chip">{profession.name}</span>
     <GameButton id="btn-anim-speed" className="speed-chip" onClick={cycleSpeed} label={`演出速度 ${speed ? `${speed}×` : '即時'}`}><span>演出速度 </span>{speed ? `${speed}×` : '即時'}</GameButton>

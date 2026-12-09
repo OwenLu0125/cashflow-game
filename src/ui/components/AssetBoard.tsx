@@ -8,9 +8,8 @@ import { GameButton } from './GameButton'
 import { RollingNumber } from './RollingNumber'
 import type { SettlementPlayback } from '../hooks/useSettlementPlayback'
 
-function BoardSlot({ asset, liveAsset, replacement, replace, sell, move, purchased, instant, playback }: {
+function BoardSlot({ asset, replacement, replace, sell, move, purchased, instant, playback }: {
   asset: BoardCardView
-  liveAsset: BoardCardView | undefined
   replacement: BuyPreview | null | undefined
   replace: () => void
   sell: () => void
@@ -54,12 +53,12 @@ function BoardSlot({ asset, liveAsset, replacement, replace, sell, move, purchas
       <small>賣出入帳 {signed(asset.sell.net)} · 進度 {replacement ? percent(replacement.progressAfter) : '—'}</small>
       <GameButton id={`btn-replace-${index}`} onClick={replace}
         reason={replacement?.canBuy ? undefined : replacement?.reason ?? '無法替換'}>換掉這張</GameButton>
-    </div> : liveAsset && <div className="asset-controls">
-      {liveAsset.canMoveLeft && <GameButton id={`btn-move-left-${index}`} label="向左移動" onClick={() => move(-1)} reason={locked} showReason={false}>◀</GameButton>}
-      {liveAsset.canMoveRight && <GameButton id={`btn-move-right-${index}`} label="向右移動" onClick={() => move(1)} reason={locked} showReason={false}>▶</GameButton>}
+    </div> : <div className="asset-controls">
+      {asset.canMoveLeft && <GameButton id={`btn-move-left-${index}`} label="向左移動" onClick={() => move(-1)} reason={locked} showReason={false}>◀</GameButton>}
+      {asset.canMoveRight && <GameButton id={`btn-move-right-${index}`} label="向右移動" onClick={() => move(1)} reason={locked} showReason={false}>▶</GameButton>}
       <GameButton id={`btn-sell-${index}`} onClick={sell}
-        reason={locked ?? (liveAsset.sell.canSell ? undefined : liveAsset.sell.reason ?? '無法賣出')}
-        showReason={!locked}>賣出 {signed(liveAsset.sell.net)}</GameButton>
+        reason={locked ?? (asset.sell.canSell ? undefined : asset.sell.reason ?? '無法賣出')}
+        showReason={!locked}>賣出 {signed(asset.sell.net)}</GameButton>
     </div>}
     {purchased && <span className="stamp purchased-stamp" aria-hidden="true">已購</span>}
   </motion.article>
@@ -78,7 +77,7 @@ export function AssetBoard({ view, replacing, cancel, preview, buy, sell, move, 
   playback: SettlementPlayback
   settlement: ReactNode
 }) {
-  const board = playback.showingBoard ? view.settledBoard : view.board
+  const { board } = view
   return <section className={`asset-board panel ${replacing === null ? '' : 'replacing'}`} aria-label="我的資產板" data-testid="asset-board">
     <div className="board-heading-row">
       <header className="panel-heading">
@@ -92,12 +91,11 @@ export function AssetBoard({ view, replacing, cancel, preview, buy, sell, move, 
       const asset = board[index]
       if (!asset) return <div className="slot-empty" key={`empty-${index}`}
         data-testid={`slot-empty-${index}`} data-settling={false}><span>＋</span><small>空資產格</small></div>
-      const liveAsset = view.board.find(({ id }) => id === asset.id)
-      return <BoardSlot key={asset.id} asset={asset} liveAsset={liveAsset} instant={instant} playback={playback}
+      return <BoardSlot key={asset.id} asset={asset} instant={instant} playback={playback}
         purchased={purchased === asset.id}
         replacement={replacing === null ? undefined : preview(replacing, asset.id)}
         replace={() => { if (replacing !== null) buy(replacing, asset.id) }}
-        move={(direction) => { if (liveAsset) move(asset.id, liveAsset.index + direction) }} sell={() => sell(asset.id)}/>
+        move={(direction) => move(asset.id, asset.index + direction)} sell={() => sell(asset.id)}/>
     })}</div>
   </section>
 }

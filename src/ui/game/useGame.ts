@@ -9,19 +9,20 @@ import { deriveView, feedFor, monthStartFeed, offerView } from './viewModel.ts'
 
 export type { BoardCardView, GameView } from './viewModel.ts'
 
-export type ScenarioId = 'start' | 'mid' | 'pre-win'
+export type ScenarioId = 'start' | 'mid' | 'pre-win' | 'near-bankrupt'
 
 /** QA / prototype quick-starts = the engine's own deterministic fixtures. */
 export const SCENARIOS: { id: ScenarioId; label: string; blurb: string; fixture: E.GameState }[] = [
   { id: 'start', label: '開局', blurb: `${E.newGameFixture.profession.name}・第 ${E.newGameFixture.turn} 月`, fixture: E.newGameFixture },
   { id: 'mid', label: '中盤', blurb: `${E.midGameFixture.profession.name}・第 ${E.midGameFixture.turn} 月・${E.midGameFixture.board.length} 張資產`, fixture: E.midGameFixture },
   { id: 'pre-win', label: '勝利前一回合', blurb: `${E.oneTurnBeforeWinFixture.profession.name}・第 ${E.oneTurnBeforeWinFixture.turn} 月・勝利燈 ${E.oneTurnBeforeWinFixture.winStreak}`, fixture: E.oneTurnBeforeWinFixture },
+  { id: 'near-bankrupt', label: '瀕臨破產', blurb: `${E.nearBankruptFixture.profession.name}・第 ${E.nearBankruptFixture.turn} 月`, fixture: E.nearBankruptFixture },
 ]
 
 interface Session {
   game: E.GameState
-  /** State END_TURN was dispatched from (for the settlement show's per-card lines). */
-  settledFrom: E.GameState | null
+  /** Board and table as they were when END_TURN was dispatched. */
+  settledFrom: { game: E.GameState; log: LogEntry[] } | null
   log: LogEntry[]
   lastError: E.EngineError | null
 }
@@ -40,7 +41,7 @@ function apply(sess: Session, action: E.GameAction): Session {
   const feed = feedFor(sess.game, r.state, action)
   return {
     game: r.state,
-    settledFrom: action.type === 'END_TURN' ? sess.game : sess.settledFrom,
+    settledFrom: action.type === 'END_TURN' ? { game: sess.game, log: sess.log } : sess.settledFrom,
     log: [...feed.reverse(), ...sess.log].slice(0, 40),
     lastError: null,
   }
@@ -86,10 +87,12 @@ export function useGame() {
     [send],
   )
 
-  const view = useMemo(() => (sess ? deriveView(sess.game, sess.settledFrom, sess.log) : null), [sess])
+  const settledFrom = sess?.settledFrom
+  const beforeSettlement = useMemo(() => settledFrom ? deriveView(settledFrom.game, null, settledFrom.log) : null, [settledFrom])
+  const view = useMemo(() => sess ? deriveView(sess.game, sess.settledFrom?.game ?? null, sess.log) : null, [sess])
   /** Replace-mode buy preview (board full): engine dry-run, UI only asks. */
   const replacePreview = useCallback((index: number, assetId: string) => (sess ? offerView(sess.game, index, assetId) : null), [sess])
-  return { state: sess?.game ?? null, view, actions, replacePreview, lastError: sess?.lastError ?? null }
+  return { state: sess?.game ?? null, view, beforeSettlement, actions, replacePreview, lastError: sess?.lastError ?? null }
 }
 
 export type GameActions = ReturnType<typeof useGame>['actions']
