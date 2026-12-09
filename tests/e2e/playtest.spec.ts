@@ -116,7 +116,6 @@ for (const { name, viewport, mobile } of layouts) {
         await dismissSettlement(page)
         await page.getByTestId('tab-board').tap()
         await expect(assets(page)).toHaveCount(before + 1)
-        test.fail(true, 'CQ-010: 手機買入抽屜的「買入」按鈕與「結束本月」重疊，雙擊會買入並直接結束本月')
         expect(await hudNumber(page, 'turn')).toBe(1)
       })
     } else {
@@ -134,8 +133,6 @@ for (const { name, viewport, mobile } of layouts) {
           await page.mouse.click(x, y)
         }
         await page.waitForTimeout(300)
-
-        test.fail(true, 'CQ-011: 桌面版結算動畫期間「結束本月」仍可點，連點會連續跳過多個月')
         expect(await hudNumber(page, 'turn')).toBe(before + 1)
       })
 
