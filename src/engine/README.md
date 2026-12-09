@@ -40,8 +40,12 @@ createGameStore(seed, options?): { getState(); dispatch(action); subscribe(liste
 Idempotency: an action for another turn → `WRONG_TURN`; wrong step → `WRONG_PHASE`; a bought offer slot is `null`; a repeated `requestId` in the same turn → `DUPLICATE_REQUEST`. A repeated `END_TURN` can never settle twice.
 
 ## Selectors (all pure; `config` defaults to `DEFAULT_CONFIG`)
-`passiveBreakdown, passiveIncome, baselinePassiveIncome, expenses, interest, totalExpense, totalDebt, creditLimit, availableCredit, maxBorrow, canBorrow, buyPricing, salePrice, saleProceeds, netWorth, escapeProgress, isWinConditionMet, previewSettlement, previewBuy, rerollCost, availableActions, winStreak, isGameOver, cardDef`.
+`passiveBreakdown, passiveIncome, baselinePassiveIncome, expenses, interest, totalExpense, totalDebt, creditLimit, availableCredit, maxBorrow, canBorrow, buyPricing, salePrice, saleProceeds, netWorth, escapeProgress, isWinConditionMet, previewSettlement, settlementBreakdown, previewBuy, rerollCost, availableActions, winStreak, isGameOver, cardDef`.
 The UI must show numbers from these (GAME_DESIGN §6), not compute its own.
+
+`settlementBreakdown(state, config?)` returns `slots` in board order. Each slot includes the board index, card identifiers, `baseCashflow`, the running `subtotal`, `multBefore`, `multAfter`, and the ordered `multiplierSteps`. The UI can read `slots[i].multAfter` directly and drop the board-prefix workaround.
+
+The result also includes `{ base, mult, passive, baselinePassive, salary, expenses, loanInterest, totalExpense, eventCash, pendingPayoutOptions, netCashflow }`. `pendingPayoutOptions` lists possible E10 payouts due this month. `netCashflow` excludes the random E10 payout and emergency loans.
 
 ## Fixtures
 `newGameFixture` (nurse, month 1), `midGameFixture` (nurse, month 11), `oneTurnBeforeWinFixture` (winStreak 1; `END_TURN` wins), `nearBankruptFixture` (rider, month 12; `END_TURN` ends `lost/bankrupt`). Deep-frozen; `structuredClone` before mutating.

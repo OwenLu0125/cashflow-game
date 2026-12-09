@@ -21,6 +21,56 @@ import type {
   SettlementPreview,
 } from './types.ts'
 
+export type MultiplierStepReason = 'multAdd' | 'multTimes'
+
+export interface MultiplierStep {
+  sourceUid: string
+  sourceCardId: string
+  reason: MultiplierStepReason
+  /** Permille: +x for multAdd, ×x for multTimes. */
+  value: number
+  multBefore: number
+  multAfter: number
+}
+
+export interface SettlementSlotStep {
+  /** Zero-based board index, left to right. */
+  slot: number
+  uid: string
+  cardId: string
+  /** Cashflow added to base after the cycle factor, synergy, and digital bonus. */
+  baseCashflow: number
+  /** Running base after this slot. */
+  subtotal: number
+  /** One entry per multiplier effect, in application order. */
+  multiplierSteps: MultiplierStep[]
+  multBefore: number
+  multAfter: number
+}
+
+export interface SettlementBreakdown {
+  slots: SettlementSlotStep[]
+  base: number
+  mult: number
+  /** floor(base × mult / 1000) in the current cycle, as paid at settlement. */
+  passive: number
+  /** D-005 stable-cycle passive used by the win check. */
+  baselinePassive: number
+  salary: number
+  /** Living expenses after reductions and the expense floor. */
+  expenses: number
+  /** Sum of loan interest, rounded up per loan. */
+  loanInterest: number
+  /** Living expenses plus loan interest. */
+  totalExpense: number
+  /** One-off event cash already drawn this month. */
+  eventCash: number
+  /** Possible values for each E10 payout due this month. END_TURN draws the actual values. */
+  pendingPayoutOptions: number[][]
+  /** Salary + passive − totalExpense + eventCash, before random payouts and emergency loans. */
+  netCashflow: number
+}
+
 export function cardDef(id: string, c: GameConfig = DEFAULT_CONFIG): OpportunityCardDef {
   const def = c.cards.find((x) => x.id === id)
   if (!def) throw new Error(`Unknown card ${id}`)
@@ -41,7 +91,7 @@ export function countTag(s: GameState, tag: CardTag, c: GameConfig = DEFAULT_CON
  *   base += card_cf; mult += multAdd; mult = floor(mult × multTimes / 1000)
  *   passive = floor(base × mult / 1000)
  */
-export function passiveBreakdown(s: GameState, c: GameConfig = DEFAULT_CONFIG): PassiveBreakdown {
+function calculatePassive(s: GameState, c: GameConfig, slots?: SettlementSlotStep[]): PassiveBreakdown {
   let base = 0
   let mult: Permille = 1000
   const cards: PassiveBreakdown['cards'] = []
@@ -52,11 +102,27 @@ export function passiveBreakdown(s: GameState, c: GameConfig = DEFAULT_CONFIG): 
     if (def.synergy) cf += def.synergy.amount * (countTag(s, def.synergy.tag, c) - (def.tag === def.synergy.tag ? 1 : 0))
     if (def.tag === 'digital') cf = floorDiv(cf * s.profession.digitalCashflowPct, 100)
     base += cf
-    if (def.multAdd) mult += def.multAdd
-    if (def.multTimes) mult = floorDiv(mult * def.multTimes, 1000)
+    const multBefore = mult
+    const multiplierSteps: MultiplierStep[] | undefined = slots ? [] : undefined
+    if (def.multAdd) {
+      mult += def.multAdd
+      multiplierSteps?.push({ sourceUid: a.uid, sourceCardId: a.cardId, reason: 'multAdd', value: def.multAdd, multBefore, multAfter: mult })
+    }
+    if (def.multTimes) {
+      const before = mult
+      mult = floorDiv(mult * def.multTimes, 1000)
+      multiplierSteps?.push({ sourceUid: a.uid, sourceCardId: a.cardId, reason: 'multTimes', value: def.multTimes, multBefore: before, multAfter: mult })
+    }
+    if (slots && multiplierSteps) {
+      slots.push({ slot: slots.length, uid: a.uid, cardId: a.cardId, baseCashflow: cf, subtotal: base, multiplierSteps, multBefore, multAfter: mult })
+    }
     cards.push({ uid: a.uid, cardId: a.cardId, cashflow: cf })
   }
   return { cards, base, mult, passive: floorDiv(base * mult, 1000) }
+}
+
+export function passiveBreakdown(s: GameState, c: GameConfig = DEFAULT_CONFIG): PassiveBreakdown {
+  return calculatePassive(s, c)
 }
 
 export const passiveIncome = (s: GameState, c: GameConfig = DEFAULT_CONFIG): Money => passiveBreakdown(s, c).passive
@@ -174,16 +240,34 @@ export function escapeProgress(s: GameState, c: GameConfig = DEFAULT_CONFIG): Pe
 export const isWinConditionMet = (s: GameState, c: GameConfig = DEFAULT_CONFIG): boolean =>
   baselinePassiveIncome(s, c) >= totalExpense(s, c)
 
-export function previewSettlement(s: GameState, c: GameConfig = DEFAULT_CONFIG): SettlementPreview {
-  const passive = passiveIncome(s, c)
+function settlementTotals(s: GameState, c: GameConfig, passive: Money) {
   const baselinePassive = baselinePassiveIncome(s, c)
   const exp = expenses(s, c)
   const int = interest(s)
+  const totalExpense = exp + int
   const eventCash = s.event?.cash ?? 0
-  const net = s.salary + passive - exp - int + eventCash
+  const netCashflow = s.salary + passive - totalExpense + eventCash
   return {
-    salary: s.salary, passive, baselinePassive, expenses: exp, interest: int, totalExpense: exp + int,
-    eventCash, netCashflow: net, cashAfter: s.cash + net, winConditionMet: baselinePassive >= exp + int,
+    salary: s.salary, passive, baselinePassive, expenses: exp, interest: int, totalExpense, eventCash, netCashflow,
+  }
+}
+
+export function previewSettlement(s: GameState, c: GameConfig = DEFAULT_CONFIG): SettlementPreview {
+  const totals = settlementTotals(s, c, passiveIncome(s, c))
+  return {
+    ...totals,
+    cashAfter: s.cash + totals.netCashflow,
+    winConditionMet: totals.baselinePassive >= totals.totalExpense,
+  }
+}
+
+export function settlementBreakdown(s: GameState, c: GameConfig = DEFAULT_CONFIG): SettlementBreakdown {
+  const slots: SettlementSlotStep[] = []
+  const { base, mult, passive } = calculatePassive(s, c, slots)
+  const { interest: loanInterest, ...totals } = settlementTotals(s, c, passive)
+  return {
+    slots, base, mult, ...totals, loanInterest,
+    pendingPayoutOptions: s.pendingPayouts.filter((p) => p.dueTurn === s.turn).map((p) => [...p.payouts]),
   }
 }
 
