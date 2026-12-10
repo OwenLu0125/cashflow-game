@@ -44,6 +44,7 @@ small { font-size: 12px; }
 .title-start > button { padding-inline: 38px; min-height: 56px; font-size: 19px; }
 .title-actions, .title-save-prompt { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; }
 .title-save-prompt { padding: 10px 14px; border: 1px solid var(--rule); border-radius: 10px; background: #221f3d; }
+.save-conflict { position: fixed; z-index: 20; top: max(12px, env(safe-area-inset-top)); left: 50%; translate: -50% 0; width: max-content; max-width: calc(100% - 24px); border-color: var(--color-gold); text-align: center; box-shadow: 0 4px 16px var(--shadow); }
 .scenarios h2 { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
 .scenarios > div { display: flex; justify-content: center; flex-wrap: wrap; gap: 7px; }
 .build-tag { color: var(--muted); font-size: 12px; }

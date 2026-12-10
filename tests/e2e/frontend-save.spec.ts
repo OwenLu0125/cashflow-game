@@ -12,7 +12,8 @@ async function savedJson(page: Page) {
 async function savedGame(page: Page): Promise<GameState> {
   const json = await savedJson(page)
   if (json === null) throw new Error('Expected a saved game')
-  return JSON.parse(json)
+  const { data } = JSON.parse(json) as { rev: number; data: string }
+  return JSON.parse(data)
 }
 
 for (const { name, viewport, mobile } of [
@@ -21,6 +22,75 @@ for (const { name, viewport, mobile } of [
 ]) {
   test.describe(name, () => {
     test.use({ viewport, hasTouch: mobile, isMobile: mobile })
+
+    test('stale tab actions preserve the shared save until reload', async ({ context, page }) => {
+      await startGame(page, 'nurse', { gameRandom: 0 })
+      const stale = await context.newPage()
+      const staleId = (name: string) => stale.getByTestId(name)
+      await stale.goto('/')
+      await staleId('btn-continue').click()
+      await expect(staleId('hud-turn')).toHaveAttribute('data-value', '1')
+
+      for (const month of [2, 3]) {
+        await page.getByTestId('btn-end-turn').click()
+        await dismissSettlement(page)
+        await expect(page.getByTestId('hud-turn')).toHaveAttribute('data-value', String(month))
+      }
+      const latest = await savedGame(page)
+      const latestJson = await savedJson(page)
+      expect(latest.turn).toBe(3)
+
+      const notice = staleId('save-conflict-notice')
+      await expect(notice).toBeVisible()
+      await expect(notice).toHaveText('另一個分頁有較新的進度，請重新載入')
+      await expect(staleId('hud-turn')).toHaveAttribute('data-value', '1')
+      await expect(staleId('offer-0')).toHaveAttribute('data-can-buy', 'true')
+      if (mobile) await staleId('offer-0').locator('.card-control').click()
+      await staleId('btn-buy-0').click()
+      if (mobile) await staleId('tab-board').click()
+      await expect(assets(stale)).toHaveCount(1)
+      expect(await savedJson(stale)).toBe(latestJson)
+      await expect(notice).toBeVisible()
+
+      await staleId('btn-save-conflict-reload').click()
+      await expect(staleId('hud-turn')).toHaveAttribute('data-value', '3')
+      await expect(staleId('hud-cash')).toHaveAttribute('data-value', String(latest.cash))
+      await expect(notice).toHaveCount(0)
+      expect(await savedJson(stale)).toBe(latestJson)
+    })
+
+    test('an earlier new-game confirmation cannot overwrite a newer save', async ({ context, page }) => {
+      await startGame(page, 'nurse', { gameRandom: 0 })
+      const stale = await context.newPage()
+      // Exercise the write guard independently of the storage event.
+      await stale.addInitScript((key) => {
+        window.addEventListener('storage', (event) => {
+          if (event.key === key) event.stopImmediatePropagation()
+        })
+      }, SAVE_KEY)
+      const staleId = (name: string) => stale.getByTestId(name)
+      await stale.goto('/')
+      await staleId('btn-new-run').click()
+      await staleId('confirm-new-game').getByRole('button', { name: '確定' }).click()
+
+      await page.getByTestId('btn-end-turn').click()
+      await dismissSettlement(page)
+      const latestJson = await savedJson(page)
+      expect((await savedGame(page)).turn).toBe(2)
+
+      await expect(staleId('save-conflict-notice')).toHaveCount(0)
+      await staleId('profession-rider').click()
+      await expect(staleId('save-conflict-notice')).toBeVisible()
+      await expect(staleId('profession-rider')).toBeVisible()
+      expect(await savedJson(stale)).toBe(latestJson)
+
+      await staleId('btn-save-conflict-reload').click()
+      await expect(staleId('btn-continue')).toHaveText('繼續上一局')
+      await expect(staleId('save-conflict-notice')).toHaveCount(0)
+      await staleId('btn-continue').click()
+      await expect(staleId('hud-turn')).toHaveAttribute('data-value', '2')
+      expect(await savedJson(stale)).toBe(latestJson)
+    })
 
     test('continue from a fresh title restores month, cash and purchased assets', async ({ page }) => {
       const id = (name: string) => page.getByTestId(name)

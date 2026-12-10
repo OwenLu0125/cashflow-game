@@ -4,7 +4,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as E from './engine.ts'
-import { readSave, removeSave, writeSave } from './saveStorage.ts'
+import { hasSaveChanged, readSave, removeSave, SAVE_KEY, writeSave } from './saveStorage.ts'
+import type { SaveVersion } from './saveStorage.ts'
 import type { LogEntry, Money } from './types.ts'
 import { deriveView, feedFor, monthStartFeed, offerView } from './viewModel.ts'
 
@@ -61,25 +62,50 @@ export function useGame() {
     const saved = readSave()
     const session = saved.kind === 'ready' &&
       window.history.state?.cashflowActiveSeed === saved.state.seed ? start(saved.state, true) : null
-    return { session, saveStatus: saved.kind }
+    return { session, saved }
   })
   const [sess, setSess] = useState(initial.session)
   const current = useRef(sess)
-  const [saveStatus, setSaveStatus] = useState(initial.saveStatus)
+  const [saveStatus, setSaveStatus] = useState(initial.saved.kind)
+  const observedSave = useRef<SaveVersion>(initial.saved)
+  const conflict = useRef(false)
+  const [saveConflict, setSaveConflict] = useState(false)
+
+  const flagConflict = useCallback(() => {
+    conflict.current = true
+    setSaveConflict(true)
+  }, [])
+
   useEffect(() => {
-    if (saveStatus !== 'invalid') return
+    function onStorage(event: StorageEvent) {
+      if (event.key === SAVE_KEY && event.newValue !== observedSave.current.raw) flagConflict()
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [flagConflict])
+
+  const persistSave = useCallback((game: E.GameState | null) => {
+    if (conflict.current) return 'conflict'
+    const result = game ? writeSave(observedSave.current, game) : removeSave(observedSave.current)
+    if (result.kind === 'committed') observedSave.current = result.version
+    if (result.kind === 'conflict') flagConflict()
+    return result.kind
+  }, [flagConflict])
+
+  useEffect(() => {
+    if (initial.saved.kind !== 'invalid' || observedSave.current.raw !== initial.saved.raw) return
     rememberActiveRun(null)
-    if (readSave().kind === 'invalid') removeSave()
-  }, [saveStatus])
+    persistSave(null)
+  }, [initial.saved, persistSave])
 
   // Commit from the action handler so storage and subsequent actions see the same engine state
   // immediately, independently of React's render and settlement playback.
   const commit = useCallback((next: Session | null, persist = false) => {
-    if (persist && next?.autosave && writeSave(next.game)) setSaveStatus('ready')
+    if (persist && next?.autosave && persistSave(next.game) === 'committed') setSaveStatus('ready')
     rememberActiveRun(next?.autosave ? next.game.seed : null)
     current.current = next
     setSess(next)
-  }, [])
+  }, [persistSave])
 
   const update = useCallback((change: (session: Session) => Session) => {
     const previous = current.current
@@ -95,13 +121,19 @@ export function useGame() {
     () => ({
       newGame: (professionId: string) => {
         const next = start(E.createGame(newSeed(), { professionId }), true)
-        const saved = writeSave(next.game)
-        if (!saved) removeSave()
-        setSaveStatus(saved ? 'ready' : 'empty')
+        const saved = persistSave(next.game)
+        if (saved === 'conflict') return
+        if (saved === 'unavailable' && persistSave(null) === 'conflict') return
+        setSaveStatus(saved === 'committed' ? 'ready' : 'empty')
         commit(next)
       },
       continueGame: () => {
+        if (conflict.current) return
         const saved = readSave()
+        if (hasSaveChanged(observedSave.current, saved)) {
+          flagConflict()
+          return
+        }
         setSaveStatus(saved.kind)
         if (saved.kind === 'ready') commit(start(saved.state, true))
       },
@@ -129,7 +161,7 @@ export function useGame() {
       resolveEvent: (optionId: 'A' | 'B') => send((s) => ({ type: 'RESOLVE_EVENT', turn: s.turn, optionId })),
       settle: () => send((s) => ({ type: 'END_TURN', turn: s.turn })),
     }),
-    [commit, send, update],
+    [commit, flagConflict, persistSave, send, update],
   )
 
   const settledFrom = sess?.settledFrom
@@ -137,7 +169,7 @@ export function useGame() {
   const view = useMemo(() => sess ? deriveView(sess.game, sess.settledFrom?.game ?? null, sess.log) : null, [sess])
   /** Replace-mode buy preview (board full): engine dry-run, UI only asks. */
   const replacePreview = useCallback((index: number, assetId: string) => (sess ? offerView(sess.game, index, assetId) : null), [sess])
-  return { state: sess?.game ?? null, view, beforeSettlement, actions, replacePreview, saveStatus, lastError: sess?.lastError ?? null }
+  return { state: sess?.game ?? null, view, beforeSettlement, actions, replacePreview, saveStatus, saveConflict, lastError: sess?.lastError ?? null }
 }
 
 export type GameActions = ReturnType<typeof useGame>['actions']

@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
 import { MotionConfig } from 'motion/react'
 import { Backdrop } from './art/Backdrop'
+import { GameButton } from './components/GameButton'
 import { useGame } from './game/useGame'
 import { useAnimSpeed } from './hooks/useAnimSpeed'
 import { EndScreen } from './screens/EndScreen'
@@ -9,7 +10,7 @@ import { ProfessionSelect } from './screens/ProfessionSelect'
 import { TitleScreen } from './screens/TitleScreen'
 
 export function GameApp() {
-  const { view, beforeSettlement, actions, replacePreview, saveStatus } = useGame()
+  const { view, beforeSettlement, actions, replacePreview, saveStatus, saveConflict } = useGame()
   const [selecting, setSelecting] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [onboarding, setOnboarding] = useState(false)
@@ -29,6 +30,10 @@ export function GameApp() {
 
   return <MotionConfig reducedMotion="user">
     <Backdrop/>
+    {saveConflict && <div className="title-save-prompt save-conflict">
+      <p role="status" data-testid="save-conflict-notice">另一個分頁有較新的進度，請重新載入</p>
+      <GameButton id="btn-save-conflict-reload" onClick={() => window.location.reload()}>重新載入</GameButton>
+    </div>}
     {view ? view.status.kind === 'playing' || (beforeSettlement && view.lastSettlement && !showResult)
       ? <PlayingTable liveView={view} beforeSettlement={beforeSettlement} actions={actions} preview={replacePreview}
         onboarding={onboarding} speed={speed} cycleSpeed={cycleSpeed}
