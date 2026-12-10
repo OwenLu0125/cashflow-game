@@ -28,7 +28,9 @@ function checkReplacement(s: GameState, uid: string, offerIndex: number, snapsho
     expect(totalExpense(result.state)).toBe(preview.totalExpenseAfter)
     expect(escapeProgress(result.state)).toBe(preview.progressAfter)
     const sold = ok(s, { type: 'SELL_ASSET', turn, uid })
-    expect(result.state).toEqual(ok(sold, { type: 'BUY_OFFER', turn, offerIndex }))
+    const bought = ok(sold, { type: 'BUY_OFFER', turn, offerIndex })
+    expect(result.state.cash).toBe(bought.cash)
+    expect(result.state.loans.map((loan) => loan.principal)).toEqual(bought.loans.map((loan) => loan.principal))
   }
   return { preview, result }
 }
@@ -102,6 +104,33 @@ function setupReplacement(soldCardId: string, offer: string | null) {
 }
 
 describe('REPLACE_ASSET edge cases', () => {
+  it.each([
+    [0, 184],
+    [1, 818],
+    [2, 682],
+  ])('replaces slot %i in place and projects %i passive income', (slot, expectedPassive) => {
+    let s = newGame('replace-order')
+    s.cash = 20_000
+    s.salary = 5300
+    s.cycle.current = 'stable'
+    s.market.offers = ['H1', 'F2', 'M4']
+    for (const offerIndex of s.market.offers.keys()) {
+      s = ok(s, { type: 'BUY_OFFER', turn: s.turn, offerIndex })
+    }
+    s.turn++
+    s.market.offers = ['M1']
+
+    const uid = s.board[slot].uid
+    const { preview, result } = checkReplacement(s, uid, 0, structuredClone(s))
+    expect(preview.enabled).toBe(true)
+    expect(result.state.board.map((asset) => asset.uid)).toEqual(
+      s.board.map((asset, index) => index === slot ? `A${s.nextUid}` : asset.uid),
+    )
+    expect(result.state.board[slot].cardId).toBe('M1')
+    expect(passiveIncome(result.state)).toBe(expectedPassive)
+    expect(preview.passiveAfter).toBe(expectedPassive)
+  })
+
   it('frees a slot and uses cash and credit from the sale', () => {
     const { s, uid } = setupReplacement('H1', 'H1')
     s.cycle.current = 'boom'
@@ -113,6 +142,8 @@ describe('REPLACE_ASSET edge cases', () => {
     expect(preview.cashAfter).toBe(20)
     expect(result.state.board).toHaveLength(s.boardSlots)
     expect(result.state.loans.map((l) => l.principal)).toEqual([5280])
+    const [asset] = result.state.board
+    expect(result.state.loans[0]).toMatchObject({ id: asset.loanId, assetUid: asset.uid })
   })
 
   it('preserves the asset and market when the sale shortfall makes the purchase unaffordable', () => {

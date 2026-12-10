@@ -68,7 +68,7 @@ For a current-turn action with a fresh request ID, `REASON_TO_ERROR_CODE` maps t
 
 Dispatch returns `GAME_OVER` for terminal states. Buy, sell, event, and replacement previews use `wrong_phase` there.
 
-`REPLACE_ASSET` sells an older asset and buys the offer in one action. The purchase uses the freed slot, cash after net sale proceeds, and debt after paying off the sold asset's loan. `previewReplace(state, uid, offerIndex, config?)` returns the prices and the before and after values for cash, passive income, total expense, and escape progress. It returns `null` for an unknown asset. For blocked replacements the after values equal the before values, and dispatch returns the input state.
+`REPLACE_ASSET` sells an older asset and buys the offer in one action. The new asset takes the sold asset's exact board slot, preserving the order of the other cards. The purchase uses cash after net sale proceeds and debt after paying off the sold asset's loan. `previewReplace(state, uid, offerIndex, config?)` uses that same slot to calculate multipliers and returns the prices and the before and after values for cash, passive income, total expense, and escape progress. It returns `null` for an unknown asset. For blocked replacements the after values equal the before values, and dispatch returns the input state.
 ```ts
 classifyArchetype(state: GameState, config?: GameConfig): ArchetypeId
 archetypeOutcome(state: GameState): Outcome

@@ -12,6 +12,7 @@
  * a repeated BUY_OFFER is rejected. An optional `requestId` de-duplicates any
  * action within a turn (e.g. double-clicked loans / rerolls).
  */
+import { assetPurchaseChanges, newUid } from './asset-purchase.ts'
 import { DEFAULT_CONFIG, validateConfig } from './config/index.ts'
 import { ceilDiv, floorDiv, isMoney } from './money.ts'
 import { nextInt, pickWeighted, seedToRngState } from './rng.ts'
@@ -229,12 +230,6 @@ function applyEffect(d: GameState, c: GameConfig, fx: EventEffect): void {
 
 // --- helpers -----------------------------------------------------------------
 
-function newUid(d: GameState, prefix: string): string {
-  const id = `${prefix}${d.nextUid}`
-  d.nextUid += 1
-  return id
-}
-
 function removeAsset(d: GameState, uid: string): void {
   const a = d.board.find((x) => x.uid === uid)
   d.board = d.board.filter((x) => x.uid !== uid)
@@ -290,18 +285,10 @@ function buyOffer(d: GameState, a: A<'BUY_OFFER'>, c: GameConfig): EngineError |
   return null
 }
 
-function applyPurchase(d: GameState, offerIndex: number, c: GameConfig): void {
+function applyPurchase(d: GameState, offerIndex: number, c: GameConfig, boardIndex?: number): void {
   const cardId = d.market.offers[offerIndex]!
-  const def = cardDef(cardId, c)
-  const { purchasePrice, downPayment, loan } = buyPricing(d, def, c)
-  const uid = newUid(d, 'A')
-  let loanId: string | null = null
-  if (loan > 0) {
-    loanId = newUid(d, 'L')
-    d.loans.push({ id: loanId, kind: 'asset', principal: loan, rateBp: c.assetLoanRateBp, assetUid: uid })
-  }
-  d.cash -= downPayment
-  d.board.push({ uid, cardId, boughtTurn: d.turn, purchasePrice, loanId })
+  const pricing = buyPricing(d, cardDef(cardId, c), c)
+  Object.assign(d, assetPurchaseChanges(d, cardId, pricing, c.assetLoanRateBp, boardIndex))
   d.market.offers[offerIndex] = null
 }
 
@@ -333,8 +320,9 @@ function replaceAsset(d: GameState, a: A<'REPLACE_ASSET'>, c: GameConfig): Engin
     if (reason === 'insufficient_cash') return err(REASON_TO_ERROR_CODE[reason], 'Not enough cash to cover the replacement')
     return err(REASON_TO_ERROR_CODE[reason], purchaseErrorMessage[reason])
   }
+  const boardIndex = d.board.findIndex((asset) => asset.uid === a.uid)
   applySale(d, a.uid, c)
-  applyPurchase(d, a.offerIndex, c)
+  applyPurchase(d, a.offerIndex, c, boardIndex)
   return null
 }
 

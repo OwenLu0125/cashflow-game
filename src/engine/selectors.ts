@@ -3,6 +3,7 @@
  * The UI must use these for every number it shows (GAME_DESIGN §6:
  * 「預覽由引擎 selector 計算，不在 UI 算」).
  */
+import { assetPurchaseChanges } from './asset-purchase.ts'
 import { DEFAULT_CONFIG } from './config/index.ts'
 import { ceilDiv, floorDiv, isMoney, loanInterest, sum } from './money.ts'
 import type {
@@ -357,11 +358,7 @@ export function previewBuy(s: GameState, offerIndex: number, c: GameConfig = DEF
   }
   const def = cardDef(cardId, c)
   const { purchasePrice, downPayment, loan } = buyPricing(s, def, c)
-  const hypo: GameState = {
-    ...s,
-    board: [...s.board, { uid: '__preview', cardId, boughtTurn: s.turn, purchasePrice, loanId: loan > 0 ? '__previewLoan' : null }],
-    loans: loan > 0 ? [...s.loans, { id: '__previewLoan', kind: 'asset', principal: loan, rateBp: c.assetLoanRateBp, assetUid: '__preview' }] : s.loans,
-  }
+  const hypo = { ...s, ...assetPurchaseChanges(s, cardId, { purchasePrice, downPayment, loan }, c.assetLoanRateBp) }
   return {
     offerIndex, cardId, purchasePrice, downPayment, loan,
     passiveBefore, passiveAfter: passiveIncome(hypo, c),
@@ -383,8 +380,9 @@ export function replaceDisabledReason(s: GameState, uid: string, offerIndex: num
 
 /** A disabled replacement leaves the after values at their current levels. */
 export function previewReplace(s: GameState, uid: string, offerIndex: number, c: GameConfig = DEFAULT_CONFIG): ReplacePreview | null {
-  const asset = s.board.find((a) => a.uid === uid)
-  if (!asset) return null
+  const boardIndex = s.board.findIndex((a) => a.uid === uid)
+  if (boardIndex < 0) return null
+  const asset = s.board[boardIndex]
   const disabledReason = replaceDisabledReason(s, uid, offerIndex, c)
   const proceeds = saleProceeds(s, asset, c)
   const cardId = Number.isInteger(offerIndex) ? (s.market.offers[offerIndex] ?? '') : ''
@@ -392,13 +390,17 @@ export function previewReplace(s: GameState, uid: string, offerIndex: number, c:
   const passiveBefore = passiveIncome(s, c)
   const totalExpenseBefore = totalExpense(s, c)
   const progressBefore = escapeProgress(s, c)
-  const buy = disabledReason ? null : previewBuy({ ...s, ...assetSaleChanges(s, asset, c) }, offerIndex, c)
+  let afterReplace = s
+  if (!disabledReason) {
+    const afterSale = { ...s, ...assetSaleChanges(s, asset, c) }
+    afterReplace = { ...afterSale, ...assetPurchaseChanges(afterSale, cardId, pricing, c.assetLoanRateBp, boardIndex) }
+  }
   return {
     uid, offerIndex, soldCardId: asset.cardId, cardId, saleProceeds: proceeds, ...pricing,
-    cashBefore: s.cash, cashAfter: buy ? s.cash + proceeds - buy.downPayment : s.cash,
-    passiveBefore, passiveAfter: buy?.passiveAfter ?? passiveBefore,
-    totalExpenseBefore, totalExpenseAfter: buy?.totalExpenseAfter ?? totalExpenseBefore,
-    progressBefore, progressAfter: buy?.progressAfter ?? progressBefore,
+    cashBefore: s.cash, cashAfter: afterReplace.cash,
+    passiveBefore, passiveAfter: disabledReason ? passiveBefore : passiveIncome(afterReplace, c),
+    totalExpenseBefore, totalExpenseAfter: disabledReason ? totalExpenseBefore : totalExpense(afterReplace, c),
+    progressBefore, progressAfter: disabledReason ? progressBefore : escapeProgress(afterReplace, c),
     enabled: disabledReason === undefined,
     ...(disabledReason ? { disabledReason } : {}),
   }
