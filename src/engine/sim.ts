@@ -130,7 +130,7 @@ export interface GameOutcome {
   finalNetWorth: number
 }
 
-export function playGame(seed: string, policyName: PolicyName, professionId: string, config: GameConfig = DEFAULT_CONFIG): GameOutcome {
+function runGame(seed: string, policyName: PolicyName, professionId: string, config: GameConfig) {
   const policy = POLICIES[policyName]
   const ctx: Ctx = { config, rng: seedToRngState(`policy:${seed}`) }
   let s = newGame(seed, { professionId, config })
@@ -159,6 +159,15 @@ export function playGame(seed: string, policyName: PolicyName, professionId: str
     }
     if (!apply({ type: 'END_TURN', turn: s.turn })) throw new Error('END_TURN rejected in sim')
   }
+  return { state: s, maxCash, maxNetWorth }
+}
+
+export function playGameFinal(seed: string, policyName: PolicyName, professionId: string, config: GameConfig = DEFAULT_CONFIG): GameState {
+  return runGame(seed, policyName, professionId, config).state
+}
+
+export function playGame(seed: string, policyName: PolicyName, professionId: string, config: GameConfig = DEFAULT_CONFIG): GameOutcome {
+  const { state: s, maxCash, maxNetWorth } = runGame(seed, policyName, professionId, config)
   return {
     result: s.status.kind === 'won' ? 'won' : s.status.kind === 'lost' ? s.status.reason : 'timeout',
     turns: s.turn,
