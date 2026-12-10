@@ -47,6 +47,13 @@ The UI must show numbers from these (GAME_DESIGN §6), not compute its own.
 
 The result also includes `{ base, mult, passive, baselinePassive, salary, expenses, loanInterest, totalExpense, eventCash, pendingPayoutOptions, netCashflow }`. `pendingPayoutOptions` lists possible E10 payouts due this month. `netCashflow` excludes the random E10 payout and emergency loans.
 
+```ts
+classifyArchetype(state: GameState, config?: GameConfig): ArchetypeId
+archetypeOutcome(state: GameState): Outcome
+```
+
+`classifyArchetype` reads the board, loans, and current salary. It uses the supplied config for card definitions and the passive multiplier. The first matching rule wins, in order from `blank` through `leverage`, `compound`, `frugal`, `landlord`, `business`, and finally `mixed`. The selectors are read-only and leave game balance and configuration untouched. `archetypeOutcome` returns `won`, `bankrupt`, or `timeout` from the final status and throws while the game is still playing. See [GAME_DESIGN §10](../../docs/GAME_DESIGN.md#10-結局流派判定sprint-2).
+
 ## Fixtures
 `newGameFixture` (nurse, month 1), `midGameFixture` (nurse, month 11), `oneTurnBeforeWinFixture` (winStreak 1; `END_TURN` wins), `nearBankruptFixture` (rider, month 12; `END_TURN` ends `lost/bankrupt`). Deep-frozen; `structuredClone` before mutating.
 
