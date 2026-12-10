@@ -70,7 +70,7 @@ function validateState(raw: SaveObject, config: GameConfig): void {
   // supplied config, where card and profession tunables are looked up at runtime.
   fields(raw, '', ['seed', 'configVersion'], isString)
   fields(raw, '', ['cash', 'expenseDelta', 'expenseFloor', 'lastSettledPassive',
-    'winStreak', 'nextUid', 'lastSettledTurn'], isMoney)
+    'winStreak', 'nextUid'], isMoney)
   check(isMoney(raw.salary) && raw.salary >= 0, 'salary')
   check(isMoney(raw.maxTurns) && raw.maxTurns >= 1, 'maxTurns')
   check(isMoney(raw.turn) && raw.turn >= 1 && raw.turn <= raw.maxTurns, 'turn')
@@ -78,6 +78,8 @@ function validateState(raw: SaveObject, config: GameConfig): void {
   const status = object(raw.status, 'status')
   check(status.kind === 'playing' || status.kind === 'won' || status.kind === 'lost', 'status.kind')
   check((raw.phase === 'ended') === (status.kind !== 'playing'), 'phase (inconsistent with status.kind)')
+  check(isMoney(raw.lastSettledTurn), 'lastSettledTurn')
+  if (status.kind === 'playing') check(raw.lastSettledTurn === raw.turn - 1, 'lastSettledTurn')
   if (status.kind !== 'playing') fields(status, 'status', ['turn'], isMoney)
   if (status.kind === 'lost') check(status.reason === 'timeout' || status.reason === 'bankrupt', 'status.reason')
   fields(object(raw.rng, 'rng'), 'rng', ['market', 'event', 'cycle'], isUint32)
@@ -116,8 +118,8 @@ function validateState(raw: SaveObject, config: GameConfig): void {
     check(isString(loan.id) && !loanIds.has(loan.id), `${path}.id`)
     loanIds.add(loan.id)
     check(loan.kind === 'asset' || loan.kind === 'personal' || loan.kind === 'emergency', `${path}.kind`)
-    check(isMoney(loan.principal) && loan.principal >= 0, `${path}.principal`)
-    fields(loan, path, ['rateBp'], isMoney)
+    check(isMoney(loan.principal) && loan.principal > 0, `${path}.principal`)
+    check(isMoney(loan.rateBp) && loan.rateBp >= 0, `${path}.rateBp`)
     check(isNullableString(loan.assetUid), `${path}.assetUid`)
     if (loan.kind === 'asset') {
       check(loan.assetUid !== null && assetUids.has(loan.assetUid), `${path}.assetUid`)
@@ -129,7 +131,7 @@ function validateState(raw: SaveObject, config: GameConfig): void {
   }
 
   const market = object(raw.market, 'market')
-  fields(market, 'market', ['rerollsThisTurn'], isMoney)
+  check(isMoney(market.rerollsThisTurn) && market.rerollsThisTurn >= 0, 'market.rerollsThisTurn')
   for (const [i, cardId] of list(market.offers, 'market.offers').entries()) {
     check(cardId === null || isCardId(cardId), `market.offers[${i}]`)
   }
@@ -150,12 +152,21 @@ function validateState(raw: SaveObject, config: GameConfig): void {
   const cycle = object(raw.cycle, 'cycle')
   fields(cycle, 'cycle', ['current', 'next'], isCycle)
   fields(cycle, 'cycle', ['monthsInState'], isMoney)
+  if (raw.phase === 'event') check(raw.event !== null, 'event')
   if (raw.event !== null) {
     const event = object(raw.event, 'event')
     fields(event, 'event', ['eventId'], isString)
     fields(event, 'event', ['optionId'], isNullableString)
     fields(event, 'event', ['resolved'], isBoolean)
     fields(event, 'event', ['cash'], isMoney)
+    const definition = config.events.find(({ id }) => id === event.eventId)
+    if (raw.phase === 'event') {
+      check(definition?.type === 'choice' && Boolean(definition.options?.length), 'event.eventId')
+      check(event.resolved === false, 'event.resolved')
+      check(event.optionId === null, 'event.optionId')
+    } else if (event.optionId !== null && definition) {
+      check(definition.options?.some(({ id }) => id === event.optionId) === true, 'event.optionId')
+    }
   }
   for (const [i, value] of list(raw.pendingPayouts, 'pendingPayouts').entries()) {
     const path = `pendingPayouts[${i}]`

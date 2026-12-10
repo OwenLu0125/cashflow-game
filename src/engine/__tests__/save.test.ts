@@ -198,11 +198,13 @@ describe('engine save/load', () => {
   it('loads a won game', () => {
     const ended = settleAcrossReload(oneTurnBeforeWinFixture)
     expect(ended.status.kind).toBe('won')
+    expect(ended.lastSettledTurn).toBe(ended.turn)
   })
 
   it('loads a bankrupt game', () => {
     const ended = settleAcrossReload(nearBankruptFixture)
     expect(ended.status).toEqual({ kind: 'lost', turn: ended.turn, reason: 'bankrupt' })
+    expect(ended.lastSettledTurn).toBe(ended.turn)
   })
 
   it('returns a fresh mutable state', () => {
@@ -277,12 +279,17 @@ describe('engine save/load', () => {
     ['salary', (s) => { s.salary = -1 }],
     ['salary', (s) => { s.salary = Number.MAX_SAFE_INTEGER + 1 }],
     ['loans[0].principal', (s) => { s.loans[0].principal = 0.5 }],
+    ['loans[0].principal', (s) => { s.loans[0].principal = 0 }],
     ['loans[0].principal', (s) => { s.loans[0].principal = -1 }],
+    ['loans[0].rateBp', (s) => { s.loans[0].rateBp = -1 }],
+    ['market.rerollsThisTurn', (s) => { s.market.rerollsThisTurn = -1 }],
     ['board[0].purchasePrice', (s) => { s.board[0].purchasePrice = 1.1 }],
     ['expenseDelta', (s) => { s.expenseDelta = 0.1 }],
     ['turn', (s) => { s.turn = 0 }],
     ['turn', (s) => { s.turn = -1 }],
     ['turn', (s) => { s.turn = s.maxTurns + 1 }],
+    ['lastSettledTurn', (s) => { s.lastSettledTurn = s.turn }],
+    ['lastSettledTurn', (s) => { s.lastSettledTurn = s.turn - 2 }, drawE10],
     ['maxTurns', (s) => { s.maxTurns = 0 }],
     ['phase', (s) => { Object.assign(s, { phase: 'bogus' }) }],
     ['status.kind', (s) => { Object.assign(s.status, { kind: 'bogus' }) }],
@@ -316,6 +323,15 @@ describe('engine save/load', () => {
     ['processedRequestIds', (s) => { Object.assign(s, { processedRequestIds: 'id-1' }) }],
     ['expenseItems[0].amount', (s) => { s.expenseItems[0].amount = 0.5 }],
     ['event.cash', (s) => { s.event!.cash = 0.5 }],
+    ['event', (s) => { s.event = null }, drawE10],
+    ['event.eventId', (s) => { s.event!.eventId = 'missing-event' }, drawE10],
+    ['event.eventId', (s) => { s.event!.eventId = 'E01' }, drawE10],
+    ['event.resolved', (s) => { s.event!.resolved = true }, drawE10],
+    ['event.optionId', (s) => { s.event!.optionId = 'B' }, drawE10],
+    ['event.optionId', (s) => { s.event!.optionId = 'missing-option' }, () => {
+      const state = drawE10()
+      return ok(state, { type: 'RESOLVE_EVENT', turn: state.turn, optionId: 'B' })
+    }],
     ['pendingPayouts[0].payouts[0]', (s) => { s.pendingPayouts = [{ dueTurn: s.turn, payouts: [0.5] }] }],
     ['lastSettlement.cashBefore', (s) => { s.lastSettlement = { ...s.log[0], cashBefore: 0.5 } }],
     ['log[0].cashAfter', (s) => { s.log[0] = { ...s.log[0], cashAfter: 0.5 } }],
