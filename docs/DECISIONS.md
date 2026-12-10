@@ -44,3 +44,7 @@
 - 最終以瀏覽器真人試玩對照校正。
 - B-7：一次性事件毛額 ≤ 最低月薪職業的一個月薪水。
 - CQ-005：平衡 PR 合併後破產率仍 < 10% 即升 P1，阻擋 Sprint 1 交付。
+
+## D-007 分支策略與部署（2026-12-10）
+- Sprint 2 起所有功能分支從 `develop` 開、PR 指向 `develop`；develop 經製作人與 QA 驗收後才合併到 `main`。
+- `main` 透過 `gh-pages` 分支部署到 GitHub Pages（https://owenlu0125.github.io/cashflow-game/），build 時設定 `PAGES_BASE=/cashflow-game/`。

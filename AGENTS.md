@@ -56,3 +56,9 @@ Cashflow Quest 團隊協作規則。本檔由製作人維護。
 `playwright.config.ts` never reuses an existing server and fails loudly if its port is taken. Set `E2E_PORT` per worktree:
 cq-engine 5174, cq-frontend 5175, cq-design 5176, cq-qa 5177, cq-producer 5178 (main clone uses default 5173).
 Example: `E2E_PORT=5177 npx playwright test`.
+
+## Branching from Sprint 2 (D-007)
+- `develop` is the integration branch. Every engine/*, frontend/*, design/*, qa/* branch starts from `develop` and opens its PR against `develop`.
+- The producer reviews, runs `npm run test:all`, lint, build and `E2E_PORT=5178 npx playwright test`, then squash-merges into `develop`.
+- After QA_PASS on `develop`, the producer merges `develop` into `main` (merge commit, no squash) and redeploys GitHub Pages.
+- `main` only receives accepted releases. `gh-pages` holds the built site and is updated by the producer only.
