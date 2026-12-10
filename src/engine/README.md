@@ -69,6 +69,12 @@ For a current-turn action with a fresh request ID, `REASON_TO_ERROR_CODE` maps t
 Dispatch returns `GAME_OVER` for terminal states. Buy, sell, event, and replacement previews use `wrong_phase` there.
 
 `REPLACE_ASSET` sells an older asset and buys the offer in one action. The purchase uses the freed slot, cash after net sale proceeds, and debt after paying off the sold asset's loan. `previewReplace(state, uid, offerIndex, config?)` returns the prices and the before and after values for cash, passive income, total expense, and escape progress. It returns `null` for an unknown asset. For blocked replacements the after values equal the before values, and dispatch returns the input state.
+```ts
+classifyArchetype(state: GameState, config?: GameConfig): ArchetypeId
+archetypeOutcome(state: GameState): Outcome
+```
+
+`classifyArchetype` reads the board, loans, and current salary. It uses the supplied config for card definitions and the passive multiplier. The first matching rule wins, in order from `blank` through `leverage`, `compound`, `frugal`, `landlord`, `business`, and finally `mixed`. The selectors are read-only and leave game balance and configuration untouched. `archetypeOutcome` returns `won`, `bankrupt`, or `timeout` from the final status and throws while the game is still playing. See [GAME_DESIGN §10](../../docs/GAME_DESIGN.md#10-結局流派判定sprint-2).
 
 ## Fixtures
 `newGameFixture` (nurse, month 1), `midGameFixture` (nurse, month 11), `oneTurnBeforeWinFixture` (winStreak 1; `END_TURN` wins), `nearBankruptFixture` (rider, month 12; `END_TURN` ends `lost/bankrupt`). Deep-frozen; `structuredClone` before mutating.
