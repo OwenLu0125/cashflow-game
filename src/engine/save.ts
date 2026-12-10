@@ -69,8 +69,9 @@ function validateState(raw: SaveObject, config: GameConfig): void {
   // Config versions may differ. Keep the saved values and check IDs against the
   // supplied config, where card and profession tunables are looked up at runtime.
   fields(raw, '', ['seed', 'configVersion'], isString)
-  fields(raw, '', ['cash', 'salary', 'expenseDelta', 'expenseFloor', 'lastSettledPassive',
+  fields(raw, '', ['cash', 'expenseDelta', 'expenseFloor', 'lastSettledPassive',
     'winStreak', 'nextUid', 'lastSettledTurn'], isMoney)
+  check(isMoney(raw.salary) && raw.salary >= 0, 'salary')
   check(isMoney(raw.maxTurns) && raw.maxTurns >= 1, 'maxTurns')
   check(isMoney(raw.turn) && raw.turn >= 1 && raw.turn <= raw.maxTurns, 'turn')
   check(raw.phase === 'event' || raw.phase === 'action' || raw.phase === 'ended', 'phase')

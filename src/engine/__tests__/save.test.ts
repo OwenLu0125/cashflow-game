@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
-  availableActions, DEFAULT_CONFIG, deserialize, midGameFixture, migrate, nearBankruptFixture,
-  newGame, newGameFixture, nextInt, oneTurnBeforeWinFixture, SCHEMA_VERSION, seedToRngState, serialize,
+  availableActions, DEFAULT_CONFIG, deserialize, dispatch, midGameFixture, migrate, nearBankruptFixture,
+  newGame, newGameFixture, nextInt, oneTurnBeforeWinFixture, rerollCost, SCHEMA_VERSION, seedToRngState, serialize,
 } from '../index.ts'
 import { POLICIES } from '../sim.ts'
-import type { GameAction, GameState } from '../types.ts'
+import type { EngineErrorCode, GameAction, GameState } from '../types.ts'
 import { ok } from './helpers.ts'
 
 function roundTrip(state: GameState): GameState {
@@ -16,7 +16,148 @@ function roundTrip(state: GameState): GameState {
   return loaded.state
 }
 
+function drawE10(): GameState {
+  // This seed draws E10 in month 2 and pays a nonzero reward in month 3.
+  const state = ok(newGame('save-e10-3'), { type: 'END_TURN', turn: 1 })
+  expect(state.phase).toBe('event')
+  expect(state.event).toEqual({ eventId: 'E10', optionId: null, resolved: false, cash: 0 })
+  expect(state.cash).toBeGreaterThanOrEqual(1000)
+  return state
+}
+
+function expectRejectedEndTurn(state: GameState, action: GameAction, code: EngineErrorCode): void {
+  const { state: rejected, error } = dispatch(state, action)
+  expect(error?.code).toBe(code)
+  expect(rejected).toBe(state)
+}
+
+function settleAcrossReload(pre: GameState): GameState {
+  const action = { type: 'END_TURN', turn: pre.turn } as const
+  const loadedPre = roundTrip(pre)
+  expect(loadedPre.lastSettledTurn).toBe(pre.turn - 1)
+  expect(loadedPre.log).toHaveLength(pre.turn - 1)
+  expect(loadedPre.lastSettlement).toEqual(loadedPre.log.at(-1) ?? null)
+  const preJson = serialize(pre)
+
+  const post = ok(pre, action)
+  expect(post).not.toBe(pre)
+  expect(serialize(pre)).toBe(preJson)
+  expect(ok(loadedPre, action)).toEqual(post)
+
+  const loadedPost = roundTrip(post)
+  const playing = post.status.kind === 'playing'
+  expect(loadedPost.turn).toBe(pre.turn + (playing ? 1 : 0))
+  expect(loadedPost.lastSettledTurn).toBe(pre.turn)
+  expect(loadedPost.log).toHaveLength(pre.log.length + 1)
+  expect(loadedPost.log.slice(0, -1)).toEqual(pre.log)
+  expect(loadedPost.lastSettlement).toEqual(loadedPost.log.at(-1))
+  expect(loadedPost.lastSettlement).toMatchObject({ turn: pre.turn, cashBefore: pre.cash, cashAfter: post.cash })
+
+  const duplicateCode = playing ? 'WRONG_TURN' : 'GAME_OVER'
+  expectRejectedEndTurn(post, action, duplicateCode)
+  expectRejectedEndTurn(loadedPost, action, duplicateCode)
+  return post
+}
+
 describe('engine save/load', () => {
+  it('preserves an unresolved E10 and resolves the same choice after reload', () => {
+    const state = drawE10()
+    const loaded = roundTrip(state)
+    const action = { type: 'RESOLVE_EVENT', turn: state.turn, optionId: 'A' } as const
+    const original = ok(state, action)
+
+    expect(loaded.phase).toBe('event')
+    expect(original.phase).toBe('action')
+    expect(original.event).toEqual({ eventId: 'E10', optionId: 'A', resolved: true, cash: -1000 })
+    expect(ok(loaded, action)).toEqual(original)
+  })
+
+  it('preserves E10 payout timing and outcome across saves in both months', () => {
+    const drawn = drawE10()
+    const gamble = ok(drawn, { type: 'RESOLVE_EVENT', turn: drawn.turn, optionId: 'A' })
+    expect(gamble.pendingPayouts).toEqual([{ dueTurn: gamble.turn + 1, payouts: [0, 500, 1500, 2300] }])
+    expect(JSON.parse(serialize(gamble))).toMatchObject({
+      rng: { market: gamble.rng.market, event: gamble.rng.event, cycle: gamble.rng.cycle },
+      event: gamble.event,
+      market: { offers: gamble.market.offers, piles: gamble.market.piles, discard: gamble.market.discard },
+      pendingPayouts: gamble.pendingPayouts,
+    })
+
+    const finishGambleMonth = { type: 'END_TURN', turn: gamble.turn } as const
+    const due = ok(gamble, finishGambleMonth)
+    const loadedDue = ok(roundTrip(gamble), finishGambleMonth)
+    expect(loadedDue).toEqual(due)
+    expect(due.lastSettlement?.payout).toBe(0)
+    expect(due.turn).toBe(gamble.turn + 1)
+    expect(due.pendingPayouts).toEqual(gamble.pendingPayouts)
+
+    const settlePayout = { type: 'END_TURN', turn: due.turn } as const
+    const paid = ok(due, settlePayout)
+    expect(paid.lastSettlement?.payout).toBe(1500)
+    expect(paid.pendingPayouts).toEqual([])
+    for (const resumed of [loadedDue, roundTrip(due)]) {
+      const resumedPaid = ok(resumed, settlePayout)
+      expect(resumedPaid.lastSettlement?.payout).toBe(paid.lastSettlement?.payout)
+      expect(resumedPaid.cash).toBe(paid.cash)
+      expect(resumedPaid.rng).toEqual(paid.rng)
+      expect(resumedPaid.pendingPayouts).toEqual([])
+    }
+  })
+
+  it('preserves market rerolls and the following month’s event and market', () => {
+    const state = midGameFixture
+    const reroll = { type: 'REROLL_MARKET', turn: state.turn } as const
+    const original = ok(state, reroll)
+    const loaded = ok(roundTrip(state), reroll)
+    expect(original.market.rerollsThisTurn).toBe(state.market.rerollsThisTurn + 1)
+    expect(original.cash).toBe(state.cash - rerollCost(state))
+    expect(original.rng.market).not.toBe(state.rng.market)
+    expect(loaded.market).toEqual(original.market)
+    expect(loaded.cash).toBe(original.cash)
+    expect(loaded.rng).toEqual(original.rng)
+
+    const finish = { type: 'END_TURN', turn: state.turn } as const
+    const next = ok(original, finish)
+    expect(next.turn).toBe(state.turn + 1)
+    expect(next.event).not.toBeNull()
+    expect(ok(loaded, finish)).toEqual(next)
+  })
+
+  it.each(Array.from({ length: 50 }, (_, i) => i))('saves atomic settlements in random game %i', (i) => {
+    const seed = `save-atomic-${i}`
+    const professionId = DEFAULT_CONFIG.professions[i % DEFAULT_CONFIG.professions.length].id
+    const policy = { config: DEFAULT_CONFIG, rng: seedToRngState(`${seed}:policy`) }
+    let state = newGame(seed, { professionId })
+
+    const applyBeforeSettlement = (action: GameAction) => {
+      const pre = state
+      state = roundTrip(ok(pre, action))
+      expect(state.turn).toBe(pre.turn)
+      expect(state.lastSettledTurn).toBe(pre.lastSettledTurn)
+      expect(state.lastSettlement).toEqual(pre.lastSettlement)
+      expect(state.log).toEqual(pre.log)
+    }
+
+    while (state.status.kind === 'playing') {
+      if (state.phase === 'event') {
+        const premature = { type: 'END_TURN', turn: state.turn } as const
+        expectRejectedEndTurn(state, premature, 'WRONG_PHASE')
+        expectRejectedEndTurn(roundTrip(state), premature, 'WRONG_PHASE')
+
+        const options = availableActions(state).eventOptions.filter(({ enabled }) => enabled)
+        const [index, rng] = nextInt(policy.rng, options.length)
+        policy.rng = rng
+        applyBeforeSettlement({ type: 'RESOLVE_EVENT', turn: state.turn, optionId: options[index].id })
+      }
+      for (let step = 0; step < 6; step++) {
+        const actions = POLICIES.random(state, policy)
+        if (!actions.length) break
+        for (const action of actions) applyBeforeSettlement(action)
+      }
+      state = settleAcrossReload(state)
+    }
+  })
+
   it.each(['nurse', 'rider', 'engineer'])('resumes 100 seeded random games as %s', (professionId) => {
     for (let i = 0; i < 100; i++) {
       const seed = `save-${i}`
@@ -55,15 +196,13 @@ describe('engine save/load', () => {
   }, 20_000)
 
   it('loads a won game', () => {
-    const ended = ok(oneTurnBeforeWinFixture, { type: 'END_TURN', turn: oneTurnBeforeWinFixture.turn })
+    const ended = settleAcrossReload(oneTurnBeforeWinFixture)
     expect(ended.status.kind).toBe('won')
-    roundTrip(ended)
   })
 
   it('loads a bankrupt game', () => {
-    const ended = ok(nearBankruptFixture, { type: 'END_TURN', turn: nearBankruptFixture.turn })
+    const ended = settleAcrossReload(nearBankruptFixture)
     expect(ended.status).toEqual({ kind: 'lost', turn: ended.turn, reason: 'bankrupt' })
-    roundTrip(ended)
   })
 
   it('returns a fresh mutable state', () => {
@@ -119,30 +258,64 @@ describe('engine save/load', () => {
     })
   })
 
-  const tampering: [string, (state: GameState) => void][] = [
+  const requiredFields = [
+    'cash', 'rng', 'board', 'loans', 'market', 'cycle', 'profession', 'status',
+    'phase', 'turn', 'maxTurns', 'seed', 'configVersion',
+  ] as const
+  const tampering: [string, (state: GameState) => void, (() => GameState)?][] = [
+    ...requiredFields.map((field): [string, (state: GameState) => void] => [
+      field, (s) => { delete (s as Partial<GameState>)[field] },
+    ]),
+    ['rng.market', (s) => { delete (s.rng as Partial<GameState["rng"]>).market }],
+    ['market.piles', (s) => { delete (s.market as Partial<GameState["market"]>).piles }],
     ['cash', (s) => { s.cash = 1.5 }],
     ['cash', (s) => { Object.assign(s, { cash: '1000' }) }],
+    ['cash', (s) => { Object.assign(s, { cash: null }) }],
+    ['cash', (s) => { Object.assign(s, { cash: 'NaN' }) }],
+    ['cash', (s) => { Object.assign(s, { cash: 'Infinity' }) }],
+    ['salary', (s) => { s.salary = 1.5 }],
+    ['salary', (s) => { s.salary = -1 }],
     ['salary', (s) => { s.salary = Number.MAX_SAFE_INTEGER + 1 }],
+    ['loans[0].principal', (s) => { s.loans[0].principal = 0.5 }],
+    ['loans[0].principal', (s) => { s.loans[0].principal = -1 }],
+    ['board[0].purchasePrice', (s) => { s.board[0].purchasePrice = 1.1 }],
+    ['expenseDelta', (s) => { s.expenseDelta = 0.1 }],
+    ['turn', (s) => { s.turn = 0 }],
+    ['turn', (s) => { s.turn = -1 }],
     ['turn', (s) => { s.turn = s.maxTurns + 1 }],
+    ['maxTurns', (s) => { s.maxTurns = 0 }],
     ['phase', (s) => { Object.assign(s, { phase: 'bogus' }) }],
+    ['status.kind', (s) => { Object.assign(s.status, { kind: 'bogus' }) }],
+    ['phase', (s) => { s.status = { kind: 'won', turn: s.turn } }],
+    ['status.reason', (s) => { Object.assign(s.status, { reason: 'bogus' }) },
+      () => ok(nearBankruptFixture, { type: 'END_TURN', turn: nearBankruptFixture.turn })],
     ['board[0].cardId', (s) => { s.board[0].cardId = 'missing-card' }],
-    ['board', (s) => { s.boardSlots = s.board.length - 1 }],
+    ['board', (s) => { s.board.push({ ...s.board[0], uid: `A${s.nextUid}`, loanId: null }) }],
     ['rng.market', (s) => { s.rng.market = -1 }],
     ['rng.event', (s) => { s.rng.event = 0x100000000 }],
+    ['rng.cycle', (s) => { s.rng.cycle = 0.5 }],
     ['board[1].uid', (s) => { s.board[1].uid = s.board[0].uid }],
     ['board[0].loanId', (s) => { s.board[0].loanId = 'missing-loan' }],
-    ['loans[0].assetUid', (s) => {
-      s.loans = [{ id: 'new-loan', kind: 'asset', principal: 1000, rateBp: 50, assetUid: 'missing-asset' }]
-    }],
+    ['loans[0].assetUid', (s) => { s.loans[0].assetUid = 'missing-asset' }],
     ['loans[1].id', (s) => {
       const loan = { id: 'new-loan', kind: 'personal', principal: 1000, rateBp: 50, assetUid: null } as const
       s.loans = [loan, { ...loan }]
     }],
     ['market.offers[0]', (s) => { s.market.offers[0] = 'missing-card' }],
     ['market.piles[0][0]', (s) => { s.market.piles[0][0] = 'missing-card' }],
-    ['market.discard[0].cardId', (s) => { s.market.discard = [{ cardId: 'missing-card', turn: 1 }] }],
+    ['market.discard[0].cardId', (s) => { s.market.discard[0].cardId = 'missing-card' }],
+    ['board', (s) => { Object.assign(s, { board: {} }) }],
+    ['loans', (s) => { Object.assign(s, { loans: null }) }],
+    ['market.offers', (s) => { Object.assign(s.market, { offers: 'F1' }) }],
+    ['market.piles', (s) => { Object.assign(s.market, { piles: {} }) }],
+    ['market.piles[0]', (s) => { Object.assign(s.market.piles, { 0: 'F1' }) }],
+    ['market.discard', (s) => { Object.assign(s.market, { discard: {} }) }],
+    ['expenseItems', (s) => { Object.assign(s, { expenseItems: 0 }) }],
+    ['pendingPayouts', (s) => { Object.assign(s, { pendingPayouts: {} }) }],
+    ['log', (s) => { Object.assign(s, { log: {} }) }],
+    ['processedRequestIds', (s) => { Object.assign(s, { processedRequestIds: 'id-1' }) }],
     ['expenseItems[0].amount', (s) => { s.expenseItems[0].amount = 0.5 }],
-    ['event.cash', (s) => { s.event = { eventId: 'E10', optionId: 'A', resolved: true, cash: 0.5 } }],
+    ['event.cash', (s) => { s.event!.cash = 0.5 }],
     ['pendingPayouts[0].payouts[0]', (s) => { s.pendingPayouts = [{ dueTurn: s.turn, payouts: [0.5] }] }],
     ['lastSettlement.cashBefore', (s) => { s.lastSettlement = { ...s.log[0], cashBefore: 0.5 } }],
     ['log[0].cashAfter', (s) => { s.log[0] = { ...s.log[0], cashAfter: 0.5 } }],
@@ -150,11 +323,21 @@ describe('engine save/load', () => {
     ['profession.id', (s) => { s.profession.id = 'missing-profession' }],
   ]
 
-  it.each(tampering)('rejects tampered %s with a field path', (path, mutate) => {
-    const state = structuredClone(midGameFixture)
+  it.each(tampering)('rejects tampered %s with a field path (case %#)', (path, mutate, fixture) => {
+    const json = serialize(fixture?.() ?? midGameFixture)
+    expect(deserialize(json).ok).toBe(true)
+    const state: GameState = JSON.parse(json)
     mutate(state)
-    expect(deserialize(serialize(state))).toMatchObject({
+    expect(deserialize(JSON.stringify(state))).toMatchObject({
       ok: false, reason: 'invalid', message: expect.stringContaining(path),
+    })
+  })
+
+  it.each([NaN, Infinity])('rejects cash serialized from %s as JSON null', (cash) => {
+    const json = serialize({ ...midGameFixture, cash })
+    expect(JSON.parse(json).cash).toBeNull()
+    expect(deserialize(json)).toMatchObject({
+      ok: false, reason: 'invalid', message: expect.stringContaining('cash'),
     })
   })
 
