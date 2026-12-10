@@ -10,6 +10,8 @@ export {
   rerollCost, availableActions, winStreak, isGameOver, cardDef,
 } from './selectors.ts'
 export type { MultiplierStepReason, MultiplierStep, SettlementSlotStep, SettlementBreakdown } from './selectors.ts'
+export { classifyArchetype, archetypeOutcome } from './archetype.ts'
+export type { ArchetypeId, Outcome } from './archetype.ts'
 export { DEFAULT_CONFIG, validateConfig } from './config/index.ts'
 export { loanInterest, formatMoney } from './money.ts'
 export { seedToRngState, nextUint32, nextInt } from './rng.ts'
