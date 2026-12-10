@@ -2,8 +2,9 @@
  * The single adapter hook between React and the real engine (src/engine).
  * Components never compute game math: they render `view` and call `actions`.
  */
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as E from './engine.ts'
+import { readSave, removeSave, writeSave } from './saveStorage.ts'
 import type { LogEntry, Money } from './types.ts'
 import { deriveView, feedFor, monthStartFeed, offerView } from './viewModel.ts'
 
@@ -21,6 +22,7 @@ export const SCENARIOS: { id: ScenarioId; label: string; blurb: string; fixture:
 
 interface Session {
   game: E.GameState
+  autosave: boolean
   /** Board and table as they were when END_TURN was dispatched. */
   settledFrom: { game: E.GameState; log: LogEntry[] } | null
   log: LogEntry[]
@@ -31,8 +33,14 @@ const newSeed = () => `ui-${Date.now().toString(36)}-${Math.floor(Math.random() 
 let reqCounter = 0
 const requestId = () => `ui-${Date.now().toString(36)}-${(reqCounter++).toString(36)}`
 
-function start(game: E.GameState): Session {
-  return { game, settledFrom: null, log: monthStartFeed(game).reverse(), lastError: null }
+function start(game: E.GameState, autosave: boolean): Session {
+  return { game, autosave, settledFrom: null, log: monthStartFeed(game).reverse(), lastError: null }
+}
+
+function rememberActiveRun(seed: string | null) {
+  // History state belongs to this page entry and survives a reload.
+  if ((window.history.state?.cashflowActiveSeed ?? null) === seed) return
+  window.history.replaceState({ ...window.history.state, cashflowActiveSeed: seed }, '')
 }
 
 function apply(sess: Session, action: E.GameAction): Session {
@@ -40,6 +48,7 @@ function apply(sess: Session, action: E.GameAction): Session {
   if (r.error) return { ...sess, lastError: r.error }
   const feed = feedFor(sess.game, r.state, action)
   return {
+    ...sess,
     game: r.state,
     settledFrom: action.type === 'END_TURN' ? { game: sess.game, log: sess.log } : sess.settledFrom,
     log: [...feed.reverse(), ...sess.log].slice(0, 40),
@@ -48,27 +57,63 @@ function apply(sess: Session, action: E.GameAction): Session {
 }
 
 export function useGame() {
-  const [sess, setSess] = useState<Session | null>(null)
-  /** Every action is stamped with the CURRENT state's turn inside the updater (no stale-turn races). */
-  const send = useCallback((make: (s: E.GameState) => E.GameAction | E.GameAction[]) =>
-    setSess((cur) => {
-      if (!cur) return cur
-      const acts = make(cur.game)
-      return (Array.isArray(acts) ? acts : [acts]).reduce(apply, cur)
-    }), [])
+  const [initial] = useState(() => {
+    const saved = readSave()
+    const session = saved.kind === 'ready' &&
+      window.history.state?.cashflowActiveSeed === saved.state.seed ? start(saved.state, true) : null
+    return { session, saveStatus: saved.kind }
+  })
+  const [sess, setSess] = useState(initial.session)
+  const current = useRef(sess)
+  const [saveStatus, setSaveStatus] = useState(initial.saveStatus)
+  useEffect(() => {
+    if (saveStatus !== 'invalid') return
+    rememberActiveRun(null)
+    if (readSave().kind === 'invalid') removeSave()
+  }, [saveStatus])
+
+  // Commit from the action handler so storage and subsequent actions see the same engine state
+  // immediately, independently of React's render and settlement playback.
+  const commit = useCallback((next: Session | null, persist = false) => {
+    if (persist && next?.autosave && writeSave(next.game)) setSaveStatus('ready')
+    rememberActiveRun(next?.autosave ? next.game.seed : null)
+    current.current = next
+    setSess(next)
+  }, [])
+
+  const update = useCallback((change: (session: Session) => Session) => {
+    const previous = current.current
+    if (!previous) return
+    const next = change(previous)
+    commit(next, next.lastError === null)
+  }, [commit])
+
+  const send = useCallback((make: (s: E.GameState) => E.GameAction) =>
+    update((cur) => apply(cur, make(cur.game))), [update])
 
   const actions = useMemo(
     () => ({
-      newGame: (professionId: string) => setSess(start(E.createGame(newSeed(), { professionId }))),
-      loadScenario: (id: ScenarioId) => setSess(start(structuredClone(SCENARIOS.find((x) => x.id === id)!.fixture))),
-      quit: () => setSess(null),
+      newGame: (professionId: string) => {
+        const next = start(E.createGame(newSeed(), { professionId }), true)
+        const saved = writeSave(next.game)
+        if (!saved) removeSave()
+        setSaveStatus(saved ? 'ready' : 'empty')
+        commit(next)
+      },
+      continueGame: () => {
+        const saved = readSave()
+        setSaveStatus(saved.kind)
+        if (saved.kind === 'ready') commit(start(saved.state, true))
+      },
+      dismissSaveNotice: () => setSaveStatus('empty'),
+      loadScenario: (id: ScenarioId) => commit(start(structuredClone(SCENARIOS.find((x) => x.id === id)!.fixture), false)),
+      quit: () => commit(null),
       /**
        * Buy offer `index`. With `replaceAssetId` (board full) it is SELL_ASSET then BUY_OFFER, committed
        * only if BOTH succeed on the engine (API GAP: no atomic replace action).
        */
       buy: (index: number, replaceAssetId?: string) =>
-        setSess((cur) => {
-          if (!cur) return cur
+        update((cur) => {
           const t = cur.game.turn
           if (!replaceAssetId) return apply(cur, { type: 'BUY_OFFER', turn: t, offerIndex: index })
           const sold = apply(cur, { type: 'SELL_ASSET', turn: t, uid: replaceAssetId })
@@ -84,7 +129,7 @@ export function useGame() {
       resolveEvent: (optionId: 'A' | 'B') => send((s) => ({ type: 'RESOLVE_EVENT', turn: s.turn, optionId })),
       settle: () => send((s) => ({ type: 'END_TURN', turn: s.turn })),
     }),
-    [send],
+    [commit, send, update],
   )
 
   const settledFrom = sess?.settledFrom
@@ -92,7 +137,7 @@ export function useGame() {
   const view = useMemo(() => sess ? deriveView(sess.game, sess.settledFrom?.game ?? null, sess.log) : null, [sess])
   /** Replace-mode buy preview (board full): engine dry-run, UI only asks. */
   const replacePreview = useCallback((index: number, assetId: string) => (sess ? offerView(sess.game, index, assetId) : null), [sess])
-  return { state: sess?.game ?? null, view, beforeSettlement, actions, replacePreview, lastError: sess?.lastError ?? null }
+  return { state: sess?.game ?? null, view, beforeSettlement, actions, replacePreview, saveStatus, lastError: sess?.lastError ?? null }
 }
 
 export type GameActions = ReturnType<typeof useGame>['actions']

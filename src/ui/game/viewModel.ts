@@ -268,8 +268,8 @@ function boardView(s: E.GameState, lines: SettlementCardLine[], av: ReturnType<t
 export function deriveView(s: E.GameState, settledFrom: E.GameState | null, log: LogEntry[]): GameView {
   const av = E.availableActions(s)
   const settlement = breakdownView(s)
-  // Only settlements played in this session are shown.
-  const lastSettlement = settledFrom ? settlementView(settledFrom, s) : null
+  // The ending receipt can use the saved report even without a playback snapshot.
+  const lastSettlement = settledFrom || s.status.kind !== 'playing' ? settlementView(settledFrom, s) : null
   const step = av.loan.step
   const ev = eventStateView(s)
   return {

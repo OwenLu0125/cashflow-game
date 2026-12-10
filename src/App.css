@@ -42,6 +42,8 @@ small { font-size: 12px; }
 .title-sign h1 { color: var(--color-gold); font-family: var(--font-display); font-size: clamp(35px, 7.5vw, 93px); line-height: .99; text-shadow: 0 4px #874349, 0 0 26px #ffc24b55; }
 .title-sign p { margin: 12px 0 0; letter-spacing: .32em; color: var(--color-income); font-weight: 900; }
 .title-start > button { padding-inline: 38px; min-height: 56px; font-size: 19px; }
+.title-actions, .title-save-prompt { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; }
+.title-save-prompt { padding: 10px 14px; border: 1px solid var(--rule); border-radius: 10px; background: #221f3d; }
 .scenarios h2 { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
 .scenarios > div { display: flex; justify-content: center; flex-wrap: wrap; gap: 7px; }
 .build-tag { color: var(--muted); font-size: 12px; }
