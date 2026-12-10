@@ -29,6 +29,7 @@ createGameStore(seed, options?): { getState(); dispatch(action); subscribe(liste
 | `RESOLVE_EVENT` | `optionId` | event |
 | `BUY_OFFER` | `offerIndex` | action |
 | `SELL_ASSET` | `uid` (not in the month of purchase) | action |
+| `REPLACE_ASSET` | `uid`, `offerIndex` | action |
 | `MOVE_ASSET` | `uid`, `toIndex` | action |
 | `TAKE_LOAN` | `amount` (multiple of 1,000, ≤ credit) | action |
 | `REPAY_LOAN` | `loanId`, `amount` (multiple of 1,000 or the full principal, and ≤ cash) | action |
@@ -40,12 +41,34 @@ createGameStore(seed, options?): { getState(); dispatch(action); subscribe(liste
 Idempotency: an action for another turn → `WRONG_TURN`; wrong step → `WRONG_PHASE`; a bought offer slot is `null`; a repeated `requestId` in the same turn → `DUPLICATE_REQUEST`. A repeated `END_TURN` can never settle twice.
 
 ## Selectors (all pure; `config` defaults to `DEFAULT_CONFIG`)
-`passiveBreakdown, passiveIncome, baselinePassiveIncome, expenses, interest, totalExpense, totalDebt, creditLimit, availableCredit, maxBorrow, canBorrow, buyPricing, salePrice, saleProceeds, netWorth, escapeProgress, isWinConditionMet, previewSettlement, settlementBreakdown, previewBuy, rerollCost, availableActions, winStreak, isGameOver, cardDef`.
+`passiveBreakdown, passiveIncome, baselinePassiveIncome, expenses, interest, totalExpense, totalDebt, creditLimit, availableCredit, maxBorrow, canBorrow, buyPricing, salePrice, saleProceeds, netWorth, escapeProgress, isWinConditionMet, previewSettlement, settlementBreakdown, previewBuy, previewReplace, rerollCost, availableActions, winStreak, isGameOver, cardDef`.
+
+`buyDisabledReason`, `sellDisabledReason`, `eventOptionDisabledReason`, `rerollDisabledReason`, and `replaceDisabledReason` expose the validation rules used by dispatch.
 The UI must show numbers from these (GAME_DESIGN §6), not compute its own.
 
 `settlementBreakdown(state, config?)` returns `slots` in board order. Each slot includes the board index, card identifiers, `baseCashflow`, the running `subtotal`, `multBefore`, `multAfter`, and the ordered `multiplierSteps`. The UI can read `slots[i].multAfter` directly and drop the board-prefix workaround.
 
 The result also includes `{ base, mult, passive, baselinePassive, salary, expenses, loanInterest, totalExpense, eventCash, pendingPayoutOptions, netCashflow }`. `pendingPayoutOptions` lists possible E10 payouts due this month. `netCashflow` excludes the random E10 payout and emergency loans.
+
+## Why an action is unavailable
+
+`availableActions` includes the current offers, owned assets and choice options even when their required phase is unavailable. An entry is enabled when its `disabledReason` is absent. Market rerolls use `canReroll` and `rerollDisabledReason`.
+
+For a current-turn action with a fresh request ID, `REASON_TO_ERROR_CODE` maps the selector reason to the dispatch error.
+
+| Reason | Dispatch error |
+| --- | --- |
+| `wrong_phase` | `WRONG_PHASE` |
+| `game_over` | `GAME_OVER` |
+| `not_found`, `bad_index` | `INVALID_ACTION` |
+| `sold_out`, `unique_owned`, `same_month` | `NOT_ALLOWED` |
+| `insufficient_cash` | `INSUFFICIENT_CASH` |
+| `credit_limit` | `CREDIT_LIMIT` |
+| `board_full` | `BOARD_FULL` |
+
+Dispatch returns `GAME_OVER` for terminal states. Buy, sell, event, and replacement previews use `wrong_phase` there.
+
+`REPLACE_ASSET` sells an older asset and buys the offer in one action. The purchase uses the freed slot, cash after net sale proceeds, and debt after paying off the sold asset's loan. `previewReplace(state, uid, offerIndex, config?)` returns the prices and the before and after values for cash, passive income, total expense, and escape progress. It returns `null` for an unknown asset. For blocked replacements the after values equal the before values, and dispatch returns the input state.
 
 ## Fixtures
 `newGameFixture` (nurse, month 1), `midGameFixture` (nurse, month 11), `oneTurnBeforeWinFixture` (winStreak 1; `END_TURN` wins), `nearBankruptFixture` (rider, month 12; `END_TURN` ends `lost/bankrupt`). Deep-frozen; `structuredClone` before mutating.
