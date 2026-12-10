@@ -32,6 +32,7 @@ function BoardSlot({ asset, replacement, replace, sell, move, purchased, instant
     <div className="asset-info">
       <div className="asset-heading">
         <CardIcon id={card.id}/><strong>{card.name}</strong>{isNew && <small className="new-sticker">新</small>}
+        {purchased && <small className="stamp purchased-stamp" aria-hidden="true">已購</small>}
       </div>
       <div className="asset-stats">
         <b data-testid={`asset-cf-${index}`} data-value={effectiveCashflow}
@@ -42,8 +43,7 @@ function BoardSlot({ asset, replacement, replace, sell, move, purchased, instant
           </span> : line ? <span className="settled-cashflow" data-testid="settlement-card-cashflow"
             data-value={line.baseCashflow}>{signed(line.baseCashflow)}</span> : <>{signed(effectiveCashflow)}／月</>}
         </b>
-        {hit ? <small className="settlement-source-chip">{multiplier(hit.multAfter)}</small>
-          : (card.multAdd || card.multMul) && <small>{multiplier(multBefore)} → {multiplier(multAfter)}</small>}
+        {(card.multAdd || card.multMul) && <small>{multiplier(multBefore)} → {multiplier(multAfter)}</small>}
         {!!card.expenseChange && <small className={`asset-saving ${card.expenseChange < 0 ? 'ink-teal' : 'ink-red'}`}>
           支出 {signed(card.expenseChange)}
         </small>}
@@ -60,7 +60,11 @@ function BoardSlot({ asset, replacement, replace, sell, move, purchased, instant
         reason={locked ?? (asset.sell.canSell ? undefined : asset.sell.reason ?? '無法賣出')}
         showReason={!locked}>賣出 {signed(asset.sell.net)}</GameButton>
     </div>}
-    {purchased && <span className="stamp purchased-stamp" aria-hidden="true">已購</span>}
+    {cardPlayback?.showNumber && <b className={`settlement-card-pop ${cardPlayback.line.baseCashflow < 0 ? 'ink-red' : 'ink-teal'}`}
+      style={{ animationDelay: `${cardPlayback.popDelay}ms` }} data-testid="settlement-card-pop"
+      data-value={cardPlayback.line.baseCashflow} aria-hidden="true">{cardPlayback.cashflowPop}</b>}
+    {hit && <strong key={hit.start} className="stamp multiplier-stamp" style={{ animationDelay: `${playback.smashDelay}ms` }}
+      data-testid="settlement-multiplier-stamp" data-value={hit.multAfter} aria-hidden="true">{hit.stamp}</strong>}
   </motion.article>
 }
 

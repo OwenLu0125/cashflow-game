@@ -5,6 +5,7 @@
  * about a hypothetical state, e.g. the result of a dry-run `dispatch`).
  */
 import * as E from './engine.ts'
+import { multiplier } from '../format.ts'
 import type {
   BuyPreview, CardDef, Economy, EventDef, GamePhase, GameStatus, LogEntry, Loan, Money, MonthEvent,
   Profession, SellPreview, Settlement, SettlementBreakdown, SettlementCardLine,
@@ -230,6 +231,13 @@ export function breakdownView(s: E.GameState): SettlementBreakdown {
     base: breakdown.base, mult: breakdown.mult, passive: breakdown.passive, baselinePassive: breakdown.baselinePassive,
     expenses: breakdown.expenses, interest: breakdown.loanInterest, totalExpense: breakdown.totalExpense,
     salary: breakdown.salary, eventCash: breakdown.eventCash, net: breakdown.netCashflow,
+  }
+}
+
+export function settlementCardEffects(line: SettlementCardLine) {
+  return {
+    cashflowPop: line.baseCashflow === 0 ? '0' : sgn(line.baseCashflow),
+    steps: line.multiplierSteps.map((step) => ({ ...step, stamp: multiplier(step.multAfter) })),
   }
 }
 

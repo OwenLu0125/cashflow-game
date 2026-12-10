@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Settlement, SettlementCardLine } from '../game/types'
+import { settlementCardEffects } from '../game/viewModel'
 
 const CARD_MS = 200
+const CARD_NUMBER_MS = 420
 const BASE_MS = 80
 const SMASH_MS = 300
 const FLIGHT_MS = 420
@@ -14,12 +16,13 @@ function boardTimeline(lines: SettlementCardLine[]) {
   const cards = lines.map((line, index) => {
     const start = next
     const rollAt = start + BASE_MS
-    const steps = line.multiplierSteps.map((step, stepIndex) => ({
+    const effects = settlementCardEffects(line)
+    const steps = effects.steps.map((step, stepIndex) => ({
       ...step, start: rollAt + stepIndex * SMASH_MS,
     }))
     const hitUntil = steps.length ? rollAt + steps.length * SMASH_MS : start
     next = Math.max(start + Math.max(80, CARD_MS * 0.85 ** index), hitUntil)
-    return { line, start, rollAt, hitUntil, steps, previousSubtotal: lines[index - 1]?.subtotal ?? 0 }
+    return { line, start, rollAt, hitUntil, steps, cashflowPop: effects.cashflowPop, previousSubtotal: lines[index - 1]?.subtotal ?? 0 }
   })
   const last = cards.at(-1)
   const flightAt = last ? Math.max(next, last.rollAt + ROLL_MS) : 0
@@ -106,6 +109,8 @@ export function useSettlementPlayback(
         previousSubtotal: card.previousSubtotal,
         showSubtotal: elapsed >= card.rollAt,
         popping: elapsed < card.start + CARD_MS,
+        showNumber: elapsed < card.start + CARD_NUMBER_MS,
+        cashflowPop: card.cashflowPop,
         popDelay: card.start - elapsed,
         rolling: elapsed < card.rollAt + ROLL_MS,
       }
