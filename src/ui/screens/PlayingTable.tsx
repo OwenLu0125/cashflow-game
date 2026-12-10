@@ -12,7 +12,7 @@ import { Drawer } from '../components/Drawer'
 import { EventPanel } from '../components/EventPanel'
 import { EventTape } from '../components/EventTape'
 import { HintBubble } from '../components/HintBubble'
-import { EconomyCard, Hud } from '../components/Hud'
+import { Hud } from '../components/Hud'
 import { LoanSheet } from '../components/LoanSheet'
 import { Market } from '../components/Market'
 import { OfferActions, OfferPreview } from '../components/MarketCard'
@@ -174,7 +174,7 @@ export function PlayingTable({ liveView, beforeSettlement, actions, preview, onb
   const marketHint = !mobile && hint === 1
   const market = <Market view={view} mobile={mobile} selected={selected} onSelect={selectOffer} onBuy={buy} reroll={reroll}
     instant={instantSettlement} hint={marketHint ? hintBubble : undefined}/>
-  const event = <EventPanel event={view.event} turn={view.turn} pending={pending} choose={choose}/>
+  const event = <EventPanel event={view.event} turn={view.turn} pending={pending} choose={choose} economy={mobile ? undefined : view.economy}/>
   const settlement = playback.visible && report && <SettlementShow key={report.turn}
     settlement={report} playback={playback} tally={tally}/>
   const board = <AssetBoard view={view} replacing={replacing} cancel={() => setReplacing(null)} preview={preview} buy={buy}
@@ -187,12 +187,12 @@ export function PlayingTable({ liveView, beforeSettlement, actions, preview, onb
     event.stopPropagation()
     advanceSettlement()
   }}>
-    <Hud view={view} speed={speed} cycleSpeed={cycleSpeed} settlementVisible={playback.visible}/>
+    <Hud view={view} speed={speed} cycleSpeed={cycleSpeed} settlementVisible={playback.visible} showEconomy={mobile}/>
     <BreakFreeBar view={view} instant={instantSettlement} fillRef={progressFill} replay={settling && beforeSettlement ? {
       waiting: playback.waitingForProgress, duration: playback.progressDuration, progressAfter: liveView.progressBps,
     } : undefined}/>
     {mobile ? <MobileTable market={market} board={board} event={event} tab={settling ? 'board' : tab} onTab={setTab} pending={pending}/>
-      : <DesktopTable market={market} board={board} event={event} economy={<EconomyCard economy={view.economy}/>}/>}
+      : <DesktopTable market={market} board={board} event={event}/>}
     <EventTape log={view.log}/>
     {!marketHint && hintBubble}
     <BottomBar view={view} loans={openLoans} settle={settle} instant={instantSettlement} settling={settling}

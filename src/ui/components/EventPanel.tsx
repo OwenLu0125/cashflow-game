@@ -1,15 +1,18 @@
 import type { GameView } from '../game/useGame'
 import { GameButton } from './GameButton'
+import { EconomyPreview } from './Hud'
 import { signed } from '../format'
 
-export function EventPanel({ event, turn, pending, choose }: {
+export function EventPanel({ event, turn, pending, choose, economy }: {
   event: GameView['event']
   turn: number
   pending: boolean
   choose: (option: 'A' | 'B') => void
+  economy?: GameView['economy']
 }) {
   return <section className="event-panel panel" data-testid="event-panel" data-event-id={event?.def.id ?? ''} data-pending={pending}>
     <header className="panel-heading"><h2>本月事件</h2>{pending && <span className="pending-label"><i className="pending-dot"/> 待處理</span>}</header>
+    {economy && <EconomyPreview economy={economy}/>}
     <div className="event-slip receipt">
       {event ? <>
         <small className="event-kind">{event.def.kind === 'choice' ? '抉擇' : event.def.kind === 'luck' ? '好運' : '意外'}</small>

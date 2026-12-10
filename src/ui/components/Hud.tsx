@@ -24,30 +24,27 @@ function MoneyPopups({ cash }: { cash: number }) {
       onAnimationEnd={() => setPopups((items) => items.filter((item) => item.id !== id))}>{signed(change)}</span>)}</span>
 }
 
-export function EconomyCard({ economy }: { economy: GameView['economy'] }) {
-  return <section className="economy-card panel">
-    <h2>景氣</h2>
-    <div className="economy">
-      <div><small>本月</small><strong className={economy.current}>{economyNames[economy.current]}</strong></div>
-      <span aria-hidden="true">→</span>
-      <div><small>下月</small><strong className={economy.next}>{economyNames[economy.next]}</strong></div>
-    </div>
-  </section>
+export function EconomyPreview({ economy, compact = false }: { economy: GameView['economy']; compact?: boolean }) {
+  return <div className={`economy${compact ? '' : ' event-economy'}`} data-testid="hud-economy"
+    data-economy={economy.current} data-next={economy.next} role="group"
+    aria-label={`景氣，本月${economyNames[economy.current]}，下月${economyNames[economy.next]}`}>
+    <span>{!compact && '本月 '}<strong className={economy.current}>{economyNames[economy.current]}</strong></span>
+    <span aria-hidden="true">→</span>
+    <span>{!compact && '下月 '}<strong className={economy.next}>{economyNames[economy.next]}{compact && economyGlyphs[economy.next]}</strong></span>
+  </div>
 }
 
-export function Hud({ view, speed, cycleSpeed, settlementVisible }: {
+export function Hud({ view, speed, cycleSpeed, settlementVisible, showEconomy }: {
   view: GameView
   speed: number
   cycleSpeed: () => void
   settlementVisible: boolean
+  showEconomy: boolean
 }) {
   const { turn, maxTurns, economy, profession, cash } = view
   return <header className="hud">
     <div className="hud-turn"><span>第 </span><b data-testid="hud-turn" data-value={turn}>{turn}</b><span> / {maxTurns} 月</span></div>
-    <div className="economy" data-testid="hud-economy" data-economy={economy.current} data-next={economy.next}>
-      <span className={economy.current}>{economyNames[economy.current]}</span>
-      <span>→ <span className="next-label">下月 </span></span><span className={economy.next}>{economyNames[economy.next]}{economyGlyphs[economy.next]}</span>
-    </div>
+    {showEconomy && <EconomyPreview economy={economy} compact/>}
     <div className="cash" title="目前可用現金"><span className="cash-label">現金</span>
       <RollingNumber id="hud-cash" value={cash} format={money} instant={!speed || settlementVisible}/>
       {!!speed && !settlementVisible && <MoneyPopups cash={cash}/>}
