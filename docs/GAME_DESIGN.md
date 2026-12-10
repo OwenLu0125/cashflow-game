@@ -218,6 +218,7 @@ function archetypeOutcome(state: GameState): Outcome  // won → won；lost → 
 | 7 | 雜燴拼盤 `mixed`（fallback） | 以上皆不成立 |
 
 設計理由：
+- 釐清（回覆 QA Q1–Q4）：月薪用當下的 `state.salary`（含 E02 加薪後），不是職業初始薪資；複利門檻是 `≥ 1200`，單張 M4 就成立；夜市攤主只算 physical＋digital，market 不算；借據纏身只看 `personal`／`emergency`，`asset` 不算，同類多筆貸款的本金相加後再比較。
 - 借據纏身排第 2：只有套利＋槓桿打法會主動借信貸；緊急信貸要 ≥ 一個月薪水才算「被債務拖著走」，避免一次小意外就被貼標籤。
 - 複利雪球用最終倍率 ×1.200：一張再投資計畫（M4 ×1.2）或兩張指數基金（M1 +0.1）就達標。
 - 槓桿房東把「一張房產＋資產貸款」算進去，對應 §5「低頭期房產＋貸款」。
