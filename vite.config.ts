@@ -4,6 +4,8 @@ import { defineConfig } from 'vitest/config'
 
 // https://vite.dev/config/
 export default defineConfig({
+  // GitHub Pages serves the site under /cashflow-game/; local dev and tests stay at /.
+  base: process.env.PAGES_BASE ?? '/',
   plugins: [react(), tailwindcss()],
   test: {
     environment: 'node',
