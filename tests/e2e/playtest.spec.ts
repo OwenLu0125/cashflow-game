@@ -86,7 +86,6 @@ for (const { name, viewport, mobile } of layouts) {
       await expect(turn.or(page.getByTestId('btn-new-run'))).toBeVisible()
       checkErrors()
 
-      test.fail(true, 'CQ-012: 重新整理後遊戲進度遺失（UI 無存檔／續玩）')
       await expect(turn).toBeVisible({ timeout: 1000 })
       await expect(turn).toHaveAttribute('data-value', '2')
     })
