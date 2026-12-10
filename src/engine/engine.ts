@@ -12,13 +12,15 @@
  * a repeated BUY_OFFER is rejected. An optional `requestId` de-duplicates any
  * action within a turn (e.g. double-clicked loans / rerolls).
  */
+import { assetPurchaseChanges, newUid } from './asset-purchase.ts'
 import { DEFAULT_CONFIG, validateConfig } from './config/index.ts'
 import { ceilDiv, floorDiv, isMoney } from './money.ts'
 import { nextInt, pickWeighted, seedToRngState } from './rng.ts'
 import {
-  buyDisabledReason, buyPricing, canAffordReroll, cardDef, countTag,
-  creditLimit, eventOptionEnabled, expenses, interest, isValidBorrowAmount, isValidRepayAmount,
-  passiveBreakdown, repayStep, rerollCost, saleProceeds, sellDisabledReason, totalDebt,
+  assetSaleChanges, buyDisabledReason, buyPricing, cardDef, countTag,
+  creditLimit, eventOptionDisabledReason, expenses, interest, isValidBorrowAmount, isValidRepayAmount,
+  passiveBreakdown, phaseDisabledReason, REASON_TO_ERROR_CODE, repayStep, replaceDisabledReason,
+  rerollCost, rerollDisabledReason, sellDisabledReason, totalDebt,
 } from './selectors.ts'
 import type {
   Cycle, DispatchResult, EngineError, EngineErrorCode, EventEffect, GameAction,
@@ -228,12 +230,6 @@ function applyEffect(d: GameState, c: GameConfig, fx: EventEffect): void {
 
 // --- helpers -----------------------------------------------------------------
 
-function newUid(d: GameState, prefix: string): string {
-  const id = `${prefix}${d.nextUid}`
-  d.nextUid += 1
-  return id
-}
-
 function removeAsset(d: GameState, uid: string): void {
   const a = d.board.find((x) => x.uid === uid)
   d.board = d.board.filter((x) => x.uid !== uid)
@@ -254,12 +250,17 @@ const err = (code: EngineErrorCode, message: string): EngineError => ({ code, me
 
 type A<T extends GameAction['type']> = Extract<GameAction, { type: T }>
 
+function phaseError(s: GameState, type: GameAction['type']): EngineError {
+  return err(REASON_TO_ERROR_CODE.wrong_phase, `${type} not allowed in ${s.phase}`)
+}
+
 function resolveEvent(d: GameState, a: A<'RESOLVE_EVENT'>, c: GameConfig): EngineError | null {
   const ev = d.event
   const def = ev && c.events.find((e) => e.id === ev.eventId)
   const opt = def?.options?.find((o) => o.id === a.optionId)
-  if (!ev || !opt) return err('INVALID_ACTION', `Unknown event option ${a.optionId}`)
-  if (!eventOptionEnabled(d, opt)) return err('NOT_ALLOWED', `Option ${opt.id} is not available`)
+  if (!ev || !opt) return err(REASON_TO_ERROR_CODE.not_found, `Unknown event option ${a.optionId}`)
+  const reason = eventOptionDisabledReason(d, opt)
+  if (reason) return err(REASON_TO_ERROR_CODE[reason], `Option ${opt.id} is not available`)
   for (const fx of opt.effects) applyEffect(d, c, fx)
   ev.optionId = opt.id
   ev.resolved = true
@@ -267,39 +268,61 @@ function resolveEvent(d: GameState, a: A<'RESOLVE_EVENT'>, c: GameConfig): Engin
   return null
 }
 
+const purchaseErrorMessage = {
+  bad_index: 'Bad offerIndex',
+  sold_out: 'Offer already bought this month',
+  board_full: 'Asset board is full; sell first',
+  unique_owned: 'That card is limited to 1',
+  insufficient_cash: 'Not enough cash for the down payment',
+  credit_limit: 'Asset loan exceeds credit limit',
+}
+
 function buyOffer(d: GameState, a: A<'BUY_OFFER'>, c: GameConfig): EngineError | null {
   const reason = buyDisabledReason(d, a.offerIndex, c)
-  if (reason === 'bad_index') return err('INVALID_ACTION', 'Bad offerIndex')
-  if (reason === 'sold_out') return err('NOT_ALLOWED', 'Offer already bought this month')
-  if (reason === 'board_full') return err('BOARD_FULL', 'Asset board is full; sell first')
-  if (reason === 'unique_owned') return err('NOT_ALLOWED', 'That card is limited to 1')
-  if (reason === 'insufficient_cash') return err('INSUFFICIENT_CASH', 'Not enough cash for the down payment')
-  if (reason === 'credit_limit') return err('CREDIT_LIMIT', 'Asset loan exceeds credit limit')
-  const cardId = d.market.offers[a.offerIndex]!
-  const def = cardDef(cardId, c)
-  const { purchasePrice, downPayment, loan } = buyPricing(d, def, c)
-  const uid = newUid(d, 'A')
-  let loanId: string | null = null
-  if (loan > 0) {
-    loanId = newUid(d, 'L')
-    d.loans.push({ id: loanId, kind: 'asset', principal: loan, rateBp: c.assetLoanRateBp, assetUid: uid })
-  }
-  d.cash -= downPayment
-  d.board.push({ uid, cardId, boughtTurn: d.turn, purchasePrice, loanId })
-  d.market.offers[a.offerIndex] = null
+  if (reason === 'wrong_phase') return phaseError(d, a.type)
+  if (reason) return err(REASON_TO_ERROR_CODE[reason], purchaseErrorMessage[reason])
+  applyPurchase(d, a.offerIndex, c)
   return null
+}
+
+function applyPurchase(d: GameState, offerIndex: number, c: GameConfig, boardIndex?: number): void {
+  const cardId = d.market.offers[offerIndex]!
+  const pricing = buyPricing(d, cardDef(cardId, c), c)
+  Object.assign(d, assetPurchaseChanges(d, cardId, pricing, c.assetLoanRateBp, boardIndex))
+  d.market.offers[offerIndex] = null
+}
+
+function saleErrorMessage(reason: 'not_found' | 'same_month' | 'insufficient_cash', uid: string): string {
+  if (reason === 'not_found') return `Unknown asset ${uid}`
+  if (reason === 'same_month') return 'Cannot sell in the month of purchase'
+  return 'Not enough cash to cover the loan shortfall'
 }
 
 function sellAsset(d: GameState, a: A<'SELL_ASSET'>, c: GameConfig): EngineError | null {
   const reason = sellDisabledReason(d, a.uid, c)
-  if (reason === 'not_found') return err('INVALID_ACTION', `Unknown asset ${a.uid}`)
-  if (reason === 'same_month') return err('NOT_ALLOWED', 'Cannot sell in the month of purchase')
-  if (reason === 'insufficient_cash') return err('INSUFFICIENT_CASH', 'Not enough cash to cover the loan shortfall')
-  const asset = d.board.find((x) => x.uid === a.uid)!
-  const proceeds = saleProceeds(d, asset, c)
-  d.cash += proceeds
-  removeAsset(d, asset.uid)
+  if (reason === 'wrong_phase') return phaseError(d, a.type)
+  if (reason) return err(REASON_TO_ERROR_CODE[reason], saleErrorMessage(reason, a.uid))
+  applySale(d, a.uid, c)
+  return null
+}
+
+function applySale(d: GameState, uid: string, c: GameConfig): void {
+  const asset = d.board.find((x) => x.uid === uid)!
+  Object.assign(d, assetSaleChanges(d, asset, c))
   discard(d, c, asset.cardId)
+}
+
+function replaceAsset(d: GameState, a: A<'REPLACE_ASSET'>, c: GameConfig): EngineError | null {
+  const reason = replaceDisabledReason(d, a.uid, a.offerIndex, c)
+  if (reason === 'wrong_phase') return phaseError(d, a.type)
+  if (reason) {
+    if (reason === 'not_found' || reason === 'same_month') return err(REASON_TO_ERROR_CODE[reason], saleErrorMessage(reason, a.uid))
+    if (reason === 'insufficient_cash') return err(REASON_TO_ERROR_CODE[reason], 'Not enough cash to cover the replacement')
+    return err(REASON_TO_ERROR_CODE[reason], purchaseErrorMessage[reason])
+  }
+  const boardIndex = d.board.findIndex((asset) => asset.uid === a.uid)
+  applySale(d, a.uid, c)
+  applyPurchase(d, a.offerIndex, c, boardIndex)
   return null
 }
 
@@ -340,7 +363,8 @@ function repayLoan(d: GameState, a: A<'REPAY_LOAN'>, c: GameConfig): EngineError
 
 function reroll(d: GameState, c: GameConfig): EngineError | null {
   const cost = rerollCost(d, c)
-  if (!canAffordReroll(d, c)) return err('INSUFFICIENT_CASH', `Reroll costs ${cost}`)
+  const reason = rerollDisabledReason(d, c)
+  if (reason) return err(REASON_TO_ERROR_CODE[reason], `Reroll costs ${cost}`)
   d.cash -= cost
   for (const id of d.market.offers) if (id !== null) discard(d, c, id)
   d.market.offers = drawOffers(d, c)
@@ -405,16 +429,17 @@ function endTurn(d: GameState, c: GameConfig): EngineError | null {
 }
 
 const ACTION_PHASE: Record<GameAction['type'], 'event' | 'action'> = {
-  RESOLVE_EVENT: 'event', BUY_OFFER: 'action', SELL_ASSET: 'action', MOVE_ASSET: 'action',
+  RESOLVE_EVENT: 'event', BUY_OFFER: 'action', SELL_ASSET: 'action', REPLACE_ASSET: 'action', MOVE_ASSET: 'action',
   TAKE_LOAN: 'action', REPAY_LOAN: 'action', REROLL_MARKET: 'action', END_TURN: 'action',
 }
 
 export function dispatch(state: GameState, action: GameAction, config: GameConfig = DEFAULT_CONFIG): DispatchResult {
   if (!action || typeof action !== 'object' || !(action.type in ACTION_PHASE))
     return { state, error: err('INVALID_ACTION', `Unknown action ${(action as { type?: unknown })?.type}`) }
-  if (state.status.kind !== 'playing') return { state, error: err('GAME_OVER', 'The game has ended') }
+  const phaseReason = phaseDisabledReason(state, ACTION_PHASE[action.type])
+  if (phaseReason === 'game_over') return { state, error: err(REASON_TO_ERROR_CODE[phaseReason], 'The game has ended') }
   if (action.turn !== state.turn) return { state, error: err('WRONG_TURN', `Action for turn ${action.turn}, game is on ${state.turn}`) }
-  if (ACTION_PHASE[action.type] !== state.phase) return { state, error: err('WRONG_PHASE', `${action.type} not allowed in ${state.phase}`) }
+  if (phaseReason) return { state, error: phaseError(state, action.type) }
   if (action.requestId && state.processedRequestIds.includes(action.requestId))
     return { state, error: err('DUPLICATE_REQUEST', `requestId ${action.requestId} already applied`) }
   const d = structuredClone(state)
@@ -423,6 +448,7 @@ export function dispatch(state: GameState, action: GameAction, config: GameConfi
     case 'RESOLVE_EVENT': e = resolveEvent(d, action, config); break
     case 'BUY_OFFER': e = buyOffer(d, action, config); break
     case 'SELL_ASSET': e = sellAsset(d, action, config); break
+    case 'REPLACE_ASSET': e = replaceAsset(d, action, config); break
     case 'MOVE_ASSET': e = moveAsset(d, action); break
     case 'TAKE_LOAN': e = takeLoan(d, action, config); break
     case 'REPAY_LOAN': e = repayLoan(d, action, config); break

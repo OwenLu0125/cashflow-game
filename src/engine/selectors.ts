@@ -3,12 +3,14 @@
  * The UI must use these for every number it shows (GAME_DESIGN §6:
  * 「預覽由引擎 selector 計算，不在 UI 算」).
  */
+import { assetPurchaseChanges } from './asset-purchase.ts'
 import { DEFAULT_CONFIG } from './config/index.ts'
 import { ceilDiv, floorDiv, isMoney, loanInterest, sum } from './money.ts'
 import type {
   AvailableActions,
   BuyPreview,
   CardTag,
+  EngineErrorCode,
   EventOption,
   GameConfig,
   GameState,
@@ -18,8 +20,28 @@ import type {
   OwnedAsset,
   PassiveBreakdown,
   Permille,
+  ReplacePreview,
   SettlementPreview,
 } from './types.ts'
+
+export type DisabledReason =
+  | NonNullable<BuyPreview['disabledReason'] | ReplacePreview['disabledReason'] | AvailableActions['rerollDisabledReason']>
+
+/** Maps availability reasons to dispatch errors, after turn and request ID validation.
+ * Ended games always dispatch GAME_OVER. Selectors without a game_over reason display wrong_phase.
+ */
+export const REASON_TO_ERROR_CODE: Record<DisabledReason, EngineErrorCode> = {
+  wrong_phase: 'WRONG_PHASE',
+  game_over: 'GAME_OVER',
+  not_found: 'INVALID_ACTION',
+  bad_index: 'INVALID_ACTION',
+  sold_out: 'NOT_ALLOWED',
+  unique_owned: 'NOT_ALLOWED',
+  same_month: 'NOT_ALLOWED',
+  insufficient_cash: 'INSUFFICIENT_CASH',
+  credit_limit: 'CREDIT_LIMIT',
+  board_full: 'BOARD_FULL',
+}
 
 export type MultiplierStepReason = 'multAdd' | 'multTimes'
 
@@ -272,22 +294,37 @@ export function settlementBreakdown(s: GameState, c: GameConfig = DEFAULT_CONFIG
 }
 
 
-/** Why BUY_OFFER would be rejected, or undefined if it would succeed (ignoring phase). Shared with dispatch. */
-export function buyDisabledReason(s: GameState, offerIndex: number, c: GameConfig = DEFAULT_CONFIG): BuyPreview['disabledReason'] | 'bad_index' | undefined {
+export function phaseDisabledReason(s: GameState, phase: 'action' | 'event'): 'wrong_phase' | 'game_over' | undefined {
+  if (isGameOver(s)) return 'game_over'
+  if (s.phase !== phase) return 'wrong_phase'
+  return undefined
+}
+
+/** The purchase rules in order. A replacement already has a slot from the sale. */
+function purchaseDisabledReason<CapacityReason extends 'board_full' | undefined>(
+  s: GameState, offerIndex: number, c: GameConfig, capacityReason: CapacityReason,
+): Exclude<BuyPreview['disabledReason'], 'board_full' | 'wrong_phase'> | 'bad_index' | CapacityReason | undefined {
   if (!Number.isInteger(offerIndex) || offerIndex < 0 || offerIndex >= s.market.offers.length) return 'bad_index'
   const cardId = s.market.offers[offerIndex]
   if (cardId === null) return 'sold_out'
   const def = cardDef(cardId, c)
   const { downPayment, loan } = buyPricing(s, def, c)
-  if (s.board.length >= s.boardSlots) return 'board_full'
+  if (capacityReason) return capacityReason
   if (def.unique && s.board.some((a) => a.cardId === cardId)) return 'unique_owned'
   if (s.cash < downPayment) return 'insufficient_cash'
   if (loan > availableCredit(s, c)) return 'credit_limit'
   return undefined
 }
 
-/** Why SELL_ASSET would be rejected, or undefined if it would succeed (ignoring unknown uid / phase). */
-export function sellDisabledReason(s: GameState, uid: string, c: GameConfig = DEFAULT_CONFIG): 'not_found' | 'same_month' | 'insufficient_cash' | undefined {
+/** Why BUY_OFFER would be rejected, assuming the action names the current turn and a fresh request ID. */
+export function buyDisabledReason(s: GameState, offerIndex: number, c: GameConfig = DEFAULT_CONFIG): BuyPreview['disabledReason'] | 'bad_index' | undefined {
+  if (phaseDisabledReason(s, 'action')) return 'wrong_phase'
+  return purchaseDisabledReason(s, offerIndex, c, s.board.length >= s.boardSlots ? 'board_full' : undefined)
+}
+
+/** Why SELL_ASSET would be rejected, assuming the action names the current turn and a fresh request ID. */
+export function sellDisabledReason(s: GameState, uid: string, c: GameConfig = DEFAULT_CONFIG): AvailableActions['sellable'][number]['disabledReason'] | 'not_found' {
+  if (phaseDisabledReason(s, 'action')) return 'wrong_phase'
   const asset = s.board.find((x) => x.uid === uid)
   if (!asset) return 'not_found'
   if (asset.boughtTurn >= s.turn) return 'same_month'
@@ -295,9 +332,20 @@ export function sellDisabledReason(s: GameState, uid: string, c: GameConfig = DE
   return undefined
 }
 
+/** Financial state after selling an asset, without touching the market or the original state. */
+export function assetSaleChanges(s: GameState, asset: OwnedAsset, c: GameConfig): Pick<GameState, 'cash' | 'board' | 'loans'> {
+  return {
+    cash: s.cash + saleProceeds(s, asset, c),
+    board: s.board.filter((a) => a.uid !== asset.uid),
+    loans: asset.loanId ? s.loans.filter((l) => l.id !== asset.loanId) : s.loans,
+  }
+}
+
 export function previewBuy(s: GameState, offerIndex: number, c: GameConfig = DEFAULT_CONFIG): BuyPreview | null {
-  if (offerIndex < 0 || offerIndex >= s.market.offers.length) return null
+  if (!Number.isInteger(offerIndex) || offerIndex < 0 || offerIndex >= s.market.offers.length) return null
   const cardId = s.market.offers[offerIndex]
+  const reason = buyDisabledReason(s, offerIndex, c)
+  const disabledReason = reason === 'bad_index' ? undefined : reason
   const passiveBefore = passiveIncome(s, c)
   const totalExpenseBefore = totalExpense(s, c)
   const progressBefore = escapeProgress(s, c)
@@ -305,24 +353,55 @@ export function previewBuy(s: GameState, offerIndex: number, c: GameConfig = DEF
     return {
       offerIndex, cardId: '', purchasePrice: 0, downPayment: 0, loan: 0, passiveBefore, passiveAfter: passiveBefore,
       totalExpenseBefore, totalExpenseAfter: totalExpenseBefore, progressBefore, progressAfter: progressBefore,
-      enabled: false, disabledReason: 'sold_out',
+      enabled: false, disabledReason,
     }
   }
   const def = cardDef(cardId, c)
   const { purchasePrice, downPayment, loan } = buyPricing(s, def, c)
-  const hypo: GameState = {
-    ...s,
-    board: [...s.board, { uid: '__preview', cardId, boughtTurn: s.turn, purchasePrice, loanId: loan > 0 ? '__previewLoan' : null }],
-    loans: loan > 0 ? [...s.loans, { id: '__previewLoan', kind: 'asset', principal: loan, rateBp: c.assetLoanRateBp, assetUid: '__preview' }] : s.loans,
-  }
-  const reason = buyDisabledReason(s, offerIndex, c)
-  const disabledReason: BuyPreview['disabledReason'] = reason === 'bad_index' ? 'sold_out' : reason
+  const hypo = { ...s, ...assetPurchaseChanges(s, cardId, { purchasePrice, downPayment, loan }, c.assetLoanRateBp) }
   return {
     offerIndex, cardId, purchasePrice, downPayment, loan,
     passiveBefore, passiveAfter: passiveIncome(hypo, c),
     totalExpenseBefore, totalExpenseAfter: totalExpense(hypo, c),
     progressBefore, progressAfter: escapeProgress(hypo, c),
-    enabled: s.phase === 'action' && disabledReason === undefined,
+    enabled: disabledReason === undefined,
+    ...(disabledReason ? { disabledReason } : {}),
+  }
+}
+
+/** Validate the sale first, then check the offer against the freed slot, cash and credit. */
+export function replaceDisabledReason(s: GameState, uid: string, offerIndex: number, c: GameConfig = DEFAULT_CONFIG): ReplacePreview['disabledReason'] {
+  const reason = sellDisabledReason(s, uid, c)
+  if (reason) return reason
+  const asset = s.board.find((a) => a.uid === uid)!
+  const afterSale = { ...s, ...assetSaleChanges(s, asset, c) }
+  return purchaseDisabledReason<undefined>(afterSale, offerIndex, c, undefined)
+}
+
+/** A disabled replacement leaves the after values at their current levels. */
+export function previewReplace(s: GameState, uid: string, offerIndex: number, c: GameConfig = DEFAULT_CONFIG): ReplacePreview | null {
+  const boardIndex = s.board.findIndex((a) => a.uid === uid)
+  if (boardIndex < 0) return null
+  const asset = s.board[boardIndex]
+  const disabledReason = replaceDisabledReason(s, uid, offerIndex, c)
+  const proceeds = saleProceeds(s, asset, c)
+  const cardId = Number.isInteger(offerIndex) ? (s.market.offers[offerIndex] ?? '') : ''
+  const pricing = cardId ? buyPricing(s, cardDef(cardId, c), c) : { purchasePrice: 0, downPayment: 0, loan: 0 }
+  const passiveBefore = passiveIncome(s, c)
+  const totalExpenseBefore = totalExpense(s, c)
+  const progressBefore = escapeProgress(s, c)
+  let afterReplace = s
+  if (!disabledReason) {
+    const afterSale = { ...s, ...assetSaleChanges(s, asset, c) }
+    afterReplace = { ...afterSale, ...assetPurchaseChanges(afterSale, cardId, pricing, c.assetLoanRateBp, boardIndex) }
+  }
+  return {
+    uid, offerIndex, soldCardId: asset.cardId, cardId, saleProceeds: proceeds, ...pricing,
+    cashBefore: s.cash, cashAfter: afterReplace.cash,
+    passiveBefore, passiveAfter: disabledReason ? passiveBefore : passiveIncome(afterReplace, c),
+    totalExpenseBefore, totalExpenseAfter: disabledReason ? totalExpenseBefore : totalExpense(afterReplace, c),
+    progressBefore, progressAfter: disabledReason ? progressBefore : escapeProgress(afterReplace, c),
+    enabled: disabledReason === undefined,
     ...(disabledReason ? { disabledReason } : {}),
   }
 }
@@ -336,36 +415,47 @@ export function canAffordReroll(s: GameState, c: GameConfig = DEFAULT_CONFIG): b
   return s.cash >= rerollCost(s, c)
 }
 
-export function eventOptionEnabled(s: GameState, o: EventOption): boolean {
-  return o.effects.every((fx) => {
-    if (fx.type === 'gainCard') return s.board.length < s.boardSlots
-    if (fx.type === 'gamble') return s.cash >= fx.cost
-    return true
-  })
+export function rerollDisabledReason(s: GameState, c: GameConfig = DEFAULT_CONFIG): AvailableActions['rerollDisabledReason'] {
+  return phaseDisabledReason(s, 'action') ?? (canAffordReroll(s, c) ? undefined : 'insufficient_cash')
+}
+
+export function eventOptionDisabledReason(s: GameState, option: EventOption): AvailableActions['eventOptions'][number]['disabledReason'] {
+  if (phaseDisabledReason(s, 'event')) return 'wrong_phase'
+  for (const effect of option.effects) {
+    if (effect.type === 'gainCard' && s.board.length >= s.boardSlots) return 'board_full'
+    if (effect.type === 'gamble' && s.cash < effect.cost) return 'insufficient_cash'
+  }
+  return undefined
+}
+
+export function eventOptionEnabled(s: GameState, option: EventOption): boolean {
+  return eventOptionDisabledReason(s, option) === undefined
 }
 
 export function availableActions(s: GameState, c: GameConfig = DEFAULT_CONFIG): AvailableActions {
-  const action = s.phase === 'action' && s.status.kind === 'playing'
+  const action = phaseDisabledReason(s, 'action') === undefined
   const evDef = s.event ? c.events.find((e) => e.id === s.event!.eventId) : undefined
   const cost = rerollCost(s, c)
+  const rerollReason = rerollDisabledReason(s, c)
   const max = action ? maxBorrow(s, c) : 0
   return {
     turn: s.turn,
     phase: s.phase,
-    eventOptions:
-      s.phase === 'event' && evDef?.options
-        ? evDef.options.map((o) => ({ id: o.id, label: o.label, enabled: eventOptionEnabled(s, o) }))
-        : [],
-    offers: action ? s.market.offers.map((_, i) => previewBuy(s, i, c)!) : [],
-    sellable: action
-      ? s.board.map((a) => {
-          const proceeds = saleProceeds(s, a, c)
-          return { uid: a.uid, cardId: a.cardId, proceeds, enabled: sellDisabledReason(s, a.uid, c) === undefined }
-        })
-      : [],
+    eventOptions: evDef?.options?.map((o) => {
+      const disabledReason = eventOptionDisabledReason(s, o)
+      return { id: o.id, label: o.label, enabled: disabledReason === undefined, ...(disabledReason ? { disabledReason } : {}) }
+    }) ?? [],
+    offers: s.market.offers.map((_, i) => previewBuy(s, i, c)!),
+    sellable: s.board.map((a) => {
+      const reason = sellDisabledReason(s, a.uid, c)
+      const disabledReason = reason === 'not_found' ? undefined : reason
+      const proceeds = saleProceeds(s, a, c)
+      return { uid: a.uid, cardId: a.cardId, proceeds, enabled: disabledReason === undefined, ...(disabledReason ? { disabledReason } : {}) }
+    }),
     canMove: action && s.board.length > 1,
     rerollCost: cost,
-    canReroll: action && canAffordReroll(s, c),
+    canReroll: rerollReason === undefined,
+    ...(rerollReason ? { rerollDisabledReason: rerollReason } : {}),
     loan: { canBorrow: max >= c.personalLoan.step, maxBorrow: max, step: c.personalLoan.step },
     repayable: action
       ? s.loans
