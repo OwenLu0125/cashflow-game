@@ -18,6 +18,30 @@ createGameStore(seed, options?): { getState(); dispatch(action); subscribe(liste
 ```
 `dispatch` never mutates its input. On error the returned `state` is the exact input object.
 
+## Save / load
+
+```ts
+serialize(state: GameState): string
+deserialize(json: string, config?: GameConfig, migrations?: typeof MIGRATIONS):
+  { ok: true; state: GameState } |
+  { ok: false; reason: 'parse' | 'schema_version' | 'invalid'; message: string }
+```
+
+`serialize` uses `JSON.stringify`. The engine never touches storage. The UI stores
+the string. A successful load returns a fresh, mutable state, including for ended games.
+
+`parse` means malformed JSON. `schema_version` means an object has a missing,
+non-integer, newer, or unmigratable schema version. `invalid` means the save
+has an invalid shape, with the offending field path in the message.
+
+`MIGRATIONS[n]` upgrades a version-`n` save to version `n + 1`. The registry
+starts empty. `migrate` applies its steps before validation. Tests can inject a
+registry without changing the default.
+
+A config version mismatch still loads with all saved values intact. Card and
+profession tunables are looked up by ID at runtime, so their IDs must exist in
+the supplied config, which defaults to `DEFAULT_CONFIG`.
+
 ## State machine
 - `phase`: `'event'` (a choice event must be answered) → `'action'` (free actions) → `END_TURN` settles → next month starts automatically. `'ended'` after the game is over.
 - `status`: `{ kind: 'playing' }` | `{ kind: 'won', turn }` | `{ kind: 'lost', turn, reason: 'timeout' | 'bankrupt' }`.

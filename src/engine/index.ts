@@ -13,4 +13,5 @@ export type { MultiplierStepReason, MultiplierStep, SettlementSlotStep, Settleme
 export { DEFAULT_CONFIG, validateConfig } from './config/index.ts'
 export { loanInterest, formatMoney } from './money.ts'
 export { seedToRngState, nextUint32, nextInt } from './rng.ts'
+export { serialize, deserialize, migrate, MIGRATIONS } from './save.ts'
 export { newGameFixture, midGameFixture, oneTurnBeforeWinFixture, nearBankruptFixture } from './fixtures.ts'
