@@ -239,7 +239,7 @@ for (const { name, viewport, mobile } of [
     for (const { name, encode } of corruptSaves) {
       for (const entry of ['same-tab reload with active seed', 'fresh title tab'] as const) {
         test(`rejects ${name} on ${entry}`, async ({ context, page }) => {
-          test.fixme(name === 'negative cash', 'waits on engine/save-load: stub deserialize does not validate value ranges')
+          test.fixme(name === 'negative cash', 'CQ-018: engine deserialize does not yet reject negative in-progress cash (deferred)')
           await startGame(page, 'nurse', { gameRandom: 0 })
           const valid = await readSave(page)
           expect(await page.evaluate(() => history.state?.cashflowActiveSeed)).toBe(valid.seed)
