@@ -311,6 +311,7 @@ export type GameAction =
   | (Base & { type: 'RESOLVE_EVENT'; optionId: string })
   | (Base & { type: 'BUY_OFFER'; offerIndex: number })
   | (Base & { type: 'SELL_ASSET'; uid: string })
+  | (Base & { type: 'REPLACE_ASSET'; uid: string; offerIndex: number })
   | (Base & { type: 'MOVE_ASSET'; uid: string; toIndex: number })
   | (Base & { type: 'TAKE_LOAN'; amount: Money })
   | (Base & { type: 'REPAY_LOAN'; loanId: string; amount: Money })
@@ -381,18 +382,52 @@ export interface BuyPreview {
   progressBefore: Permille
   progressAfter: Permille
   enabled: boolean
-  disabledReason?: 'insufficient_cash' | 'credit_limit' | 'board_full' | 'unique_owned' | 'sold_out'
+  disabledReason?: 'insufficient_cash' | 'credit_limit' | 'board_full' | 'unique_owned' | 'sold_out' | 'wrong_phase'
+}
+
+export interface ReplacePreview {
+  uid: string
+  offerIndex: number
+  soldCardId: string
+  cardId: string
+  /** Sale price less the asset loan payoff. Can be negative. */
+  saleProceeds: Money
+  purchasePrice: Money
+  downPayment: Money
+  loan: Money
+  cashBefore: Money
+  cashAfter: Money
+  passiveBefore: Money
+  passiveAfter: Money
+  totalExpenseBefore: Money
+  totalExpenseAfter: Money
+  progressBefore: Permille
+  progressAfter: Permille
+  enabled: boolean
+  disabledReason?: 'wrong_phase' | 'not_found' | 'same_month' | 'bad_index' | 'sold_out' | 'unique_owned' | 'insufficient_cash' | 'credit_limit'
 }
 
 export interface AvailableActions {
   turn: number
   phase: GamePhase
-  eventOptions: { id: string; label: string; enabled: boolean }[]
+  eventOptions: {
+    id: string
+    label: string
+    enabled: boolean
+    disabledReason?: 'wrong_phase' | 'board_full' | 'insufficient_cash'
+  }[]
   offers: BuyPreview[]
-  sellable: { uid: string; cardId: string; proceeds: Money; enabled: boolean }[]
+  sellable: {
+    uid: string
+    cardId: string
+    proceeds: Money
+    enabled: boolean
+    disabledReason?: 'wrong_phase' | 'same_month' | 'insufficient_cash'
+  }[]
   canMove: boolean
   rerollCost: Money
   canReroll: boolean
+  rerollDisabledReason?: 'wrong_phase' | 'insufficient_cash' | 'game_over'
   loan: { canBorrow: boolean; maxBorrow: Money; step: Money }
   repayable: { loanId: string; kind: LoanKind; maxRepay: Money }[]
   canEndTurn: boolean
