@@ -96,7 +96,15 @@ P2／P3 不單獨阻擋正式驗收，但須在本報告中可見。
 | CQ-009 | P3 | 平衡（已知偏差） | 外送騎士破產率 21.5–22.0%，貼著製作人上限 22%；1,000 局無法判定是否 ≤ 22% | 設計 | Noted（製作人接受，不阻擋） | — |
 | CQ-010 | P2 | UI／手機 | 手機買入抽屜的「買入」與「結束本月」重疊：雙擊買入會直接結束本月 | 前端 | Verified | 2026-12-09 `f5cf625`（#16）：桌面／手機各雙擊買入，皆買入一次、回合仍為 1；`playtest.spec.ts` 對應測試改為一般測試並通過 |
 | CQ-011 | P2 | UI／桌面 | 結算動畫期間「結束本月」仍可點：連點連續跳過多個月 | 前端 | Verified | 2026-12-09 `f5cf625`（#16）：桌面／手機，結算動畫中連點「結束本月」5 次、連按 e／Enter／Space／Esc／r,l,1,b 各 6 次，回合皆只 +1；`playtest.spec.ts` 對應測試改為一般測試並通過 |
-| CQ-012 | P2 | UI／存檔 | 重新整理後遊戲進度遺失（UI 無存檔／續玩） | 前端 | Open | — |
+| CQ-012 | P2 | UI／存檔 | 重新整理後遊戲進度遺失（UI 無存檔／續玩） | 前端 | Fixed（待 #29 合併） | 2026-12-16：PR #29 `2867d64` 桌面／手機重新整理續玩通過；`playtest.spec.ts` 的 CQ-012 `test.fail` 已移除 |
+| CQ-013 | P2 | UI／存檔 | 雙分頁：舊分頁的操作覆寫另一分頁較新的存檔 | 前端 | Fixed（#29） | 2026-12-16：PR #29 `2867d64`，`{rev,data}` 信封＋過期寫入防護；`save-load.spec.ts` 雙分頁測試通過 |
+| CQ-014 | P2 | 引擎／存檔 | 引擎 deserialize 驗證缺口（CQ-014～017：貸款本金 > 0、rateBp ≥ 0、rerollsThisTurn ≥ 0、進行中 lastSettledTurn = turn−1、phase event 需有未解決事件） | 引擎 | Verified（#21） | 2026-12-16：#21 `5212604` 已合併 develop `f6791cc` |
+| CQ-015 | P2 | 引擎／存檔 | 引擎 deserialize 驗證缺口（CQ-014～017：貸款本金 > 0、rateBp ≥ 0、rerollsThisTurn ≥ 0、進行中 lastSettledTurn = turn−1、phase event 需有未解決事件） | 引擎 | Verified（#21） | 2026-12-16：#21 `5212604` 已合併 develop `f6791cc` |
+| CQ-016 | P2 | 引擎／存檔 | 引擎 deserialize 驗證缺口（CQ-014～017：貸款本金 > 0、rateBp ≥ 0、rerollsThisTurn ≥ 0、進行中 lastSettledTurn = turn−1、phase event 需有未解決事件） | 引擎 | Verified（#21） | 2026-12-16：#21 `5212604` 已合併 develop `f6791cc` |
+| CQ-017 | P2 | 引擎／存檔 | 引擎 deserialize 驗證缺口（CQ-014～017：貸款本金 > 0、rateBp ≥ 0、rerollsThisTurn ≥ 0、進行中 lastSettledTurn = turn−1、phase event 需有未解決事件） | 引擎 | Verified（#21） | 2026-12-16：#21 `5212604` 已合併 develop `f6791cc` |
+| CQ-018 | P3 | 引擎／存檔 | deserialize 數值範圍檢查：進行中的負現金、phase `action` 但事件未解決 | 引擎 | Open（延後至下一輪） | — |
+| CQ-019 | P3 | 平衡 | 包租公流派偏強（護理師 41.9%） | 設計 | Accepted（設計接受） | — |
+| CQ-020 | P3 | UI／平板 | #27 的「已購」印章造成平板版面卡名換行 | 前端 | Open | — |
 
 ### CQ-001 — 勝負條件文件與 D-004 不一致
 
@@ -270,8 +278,8 @@ P2／P3 不單獨阻擋正式驗收，但須在本報告中可見。
 - 實際結果：回到標題畫面，進度全部遺失，無任何提示；引擎狀態是可序列化的純物件，但 UI 未使用。
 - 證據：`tests/e2e/playtest.spec.ts`（`test.fail`，CQ-012）；`docs/qa-evidence/e2e/reload-desktop.png`
 - 負責 Agent：前端
-- 狀態：Open
-- 重新驗證結果＋日期：—
+- 狀態：Fixed（待 #29 合併 develop；引擎存檔由 #21 提供）
+- 重新驗證結果＋日期：2026-12-16 PR #29 `2867d64`：桌面／手機重新整理後保留目前進度，CQ-012 測試通過
 
 ---
 
@@ -287,6 +295,7 @@ P2／P3 不單獨阻擋正式驗收，但須在本報告中可見。
 | 2026-12-09 | `main` @ `4c38bc1`（UI #11）＋ `qa/balance-v2` | 瀏覽器探索式試玩（Playwright Chromium，桌面 1280×800／手機 390×844，三職業各打到結局）＋UI 連點探測 | 本機 dev server | 6／6 局打到結局（timeout），無 console 錯誤、無 NaN／負數顯示、結局後無可操作按鈕；重抽費用 200／400 正確；事件未處理時結束本月停用。發現 CQ-010／011／012（P2）。平衡手感未評。 | 無 P0／P1 | QA Agent |
 | 2026-12-09 | `main` @ `f5cf625`（#16 結算上板、CQ-010／011 修正）＋ `qa/fix-cq010-011` | `npx playwright test`；`npm run test:all`；`npm run lint`；獨立連點／按鍵探測（桌面 1280×800、手機 390×844） | Playwright Chromium／Vitest | Playwright 33 通過（CQ-010／011 的 `test.fail` 已移除、CQ-012 保留）；test:all 引擎＋UI 38、QA 163 通過；lint 乾淨。CQ-010／011 → Verified。 | 無 P0／P1 | QA Agent |
 | 2026-12-09 | `main` @ `43397ef`（含 #15 `settlementBreakdown`、#16、#17、E2E_PORT）＋ `qa/main-reverify` | `npm run test:all`；`node tests/qa/sim.report.ts 1000`；`E2E_PORT=5177 npx playwright test`；`npm run lint`；瀏覽器結局（勝利／破產）與手機移動／賣出／還款 | Playwright Chromium（桌面 1280×800、手機 390×844）／Vitest | 引擎＋UI 38、QA 182 通過（含 `tests/qa/settlement-breakdown.contract.test.ts` 19 則：100 種子 × 3 職業共 5,965 次結算＋手工盤面、緊急貸款、E10 待發放、不可變／決定性／自訂設定）；Playwright 33 通過＋新增結局 5 通過（CQ-012 的 `test.fail` 保留）；lint 乾淨。模擬數字與組合樹相同，CQ-003～007 在 main 上維持 Verified。#15：引擎 `settlementBreakdown` 與 QA oracle 逐格小計／倍率步驟（左到右 +x／×y）及 netCashflow、實際 END_TURN 現金差（扣除隨機 E10 返還，且落在 pendingPayoutOptions 內）全部一致，未開立 CQ-013。結局：勝利（pre-win 情境，第 19 月）與破產（rider 真實槓桿玩法，種子 ui-0-0，第 4 月）桌面／手機皆可達，結局後按鍵無可操作控制；手機移動／賣出／借款／還款正確。無 P0／P1。 | 無 | QA Agent |
+| 2026-12-10 | `develop` @ `10676ff`（D-007）＋ `qa/cross-browser` | 跨瀏覽器 e2e：完整 Playwright 套件 × Chromium／Firefox／WebKit（每個瀏覽器內含桌面 1280×800 與手機 390×844 兩種版面）；連跑 2 次 | Playwright 1.65.2（headless），`E2E_PORT=5177`，repo 外的暫用設定 | 每個瀏覽器 50 則：48 通過＋2 則 CQ-012 `test.fail`（已知 Open，三種瀏覽器皆如此）。兩輪合計 300 通過，無瀏覽器特有失敗、無偶發失敗；未開立 CQ-013，無測試修改。 | 無 | QA Agent |
 
 ---
 

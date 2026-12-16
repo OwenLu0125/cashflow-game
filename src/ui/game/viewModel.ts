@@ -5,6 +5,7 @@
  * about a hypothetical state, e.g. the result of a dry-run `dispatch`).
  */
 import * as E from './engine.ts'
+import { multiplier } from '../format.ts'
 import type {
   BuyPreview, CardDef, Economy, EventDef, GamePhase, GameStatus, LogEntry, Loan, Money, MonthEvent,
   Profession, SellPreview, Settlement, SettlementBreakdown, SettlementCardLine,
@@ -93,6 +94,7 @@ export interface GameView {
   turn: number
   maxTurns: number
   status: GameStatus
+  archetype: E.ArchetypeId | null
   phase: GamePhase
   profession: Profession
   cash: Money
@@ -233,6 +235,13 @@ export function breakdownView(s: E.GameState): SettlementBreakdown {
   }
 }
 
+export function settlementCardEffects(line: SettlementCardLine) {
+  return {
+    cashflowPop: line.baseCashflow === 0 ? '0' : sgn(line.baseCashflow),
+    steps: line.multiplierSteps.map((step) => ({ ...step, stamp: multiplier(step.multAfter) })),
+  }
+}
+
 /**
  * API GAP: SettlementReport has no per-card lines or net. `before` is the state the END_TURN was
  * dispatched from; its board breakdown is exactly what was settled.
@@ -268,14 +277,15 @@ function boardView(s: E.GameState, lines: SettlementCardLine[], av: ReturnType<t
 export function deriveView(s: E.GameState, settledFrom: E.GameState | null, log: LogEntry[]): GameView {
   const av = E.availableActions(s)
   const settlement = breakdownView(s)
-  // Only settlements played in this session are shown.
-  const lastSettlement = settledFrom ? settlementView(settledFrom, s) : null
+  // The ending receipt can use the saved report even without a playback snapshot.
+  const lastSettlement = settledFrom || s.status.kind !== 'playing' ? settlementView(settledFrom, s) : null
   const step = av.loan.step
   const ev = eventStateView(s)
   return {
     turn: s.turn,
     maxTurns: s.maxTurns,
     status: s.status,
+    archetype: s.status.kind !== 'playing' ? E.classifyArchetype(s) : null,
     phase: s.phase,
     profession: professionView(s.profession.id),
     cash: s.cash,

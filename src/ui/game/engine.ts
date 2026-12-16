@@ -4,11 +4,14 @@
  */
 export {
   DEFAULT_CONFIG,
+  archetypeOutcome,
   availableActions,
   baselinePassiveIncome,
   cardDef,
+  classifyArchetype,
   createGame,
   creditLimit,
+  deserialize,
   dispatch,
   escapeProgress,
   loanInterest,
@@ -22,11 +25,13 @@ export {
   previewSettlement,
   saleProceeds,
   salePrice,
+  serialize,
   settlementBreakdown,
   step,
   totalDebt,
 } from '../../engine/index.ts'
 export type {
+  ArchetypeId,
   GameAction,
   GameState,
   CardTag,
@@ -38,6 +43,7 @@ export type {
   GameStatus,
   Money,
   OpportunityCardDef,
+  Outcome,
   ProfessionDef,
   MultiplierStep,
 } from '../../engine/index.ts'
