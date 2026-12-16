@@ -4,9 +4,11 @@
  */
 export {
   DEFAULT_CONFIG,
+  archetypeOutcome,
   availableActions,
   baselinePassiveIncome,
   cardDef,
+  classifyArchetype,
   createGame,
   creditLimit,
   deserialize,
@@ -29,6 +31,7 @@ export {
   totalDebt,
 } from '../../engine/index.ts'
 export type {
+  ArchetypeId,
   GameAction,
   GameState,
   CardTag,
@@ -40,6 +43,7 @@ export type {
   GameStatus,
   Money,
   OpportunityCardDef,
+  Outcome,
   ProfessionDef,
   MultiplierStep,
 } from '../../engine/index.ts'
