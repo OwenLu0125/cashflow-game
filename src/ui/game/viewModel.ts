@@ -94,6 +94,7 @@ export interface GameView {
   turn: number
   maxTurns: number
   status: GameStatus
+  archetype: E.ArchetypeId | null
   phase: GamePhase
   profession: Profession
   cash: Money
@@ -284,6 +285,7 @@ export function deriveView(s: E.GameState, settledFrom: E.GameState | null, log:
     turn: s.turn,
     maxTurns: s.maxTurns,
     status: s.status,
+    archetype: s.status.kind !== 'playing' ? E.classifyArchetype(s) : null,
     phase: s.phase,
     profession: professionView(s.profession.id),
     cash: s.cash,
