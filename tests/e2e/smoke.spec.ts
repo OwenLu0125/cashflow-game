@@ -14,7 +14,7 @@ test('app root loads without console errors', async ({ page }) => {
 
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Cashflow Quest' })).toBeVisible()
-  await expect(page.getByText('Sprint 1 垂直切片開發中。')).toBeVisible()
+  await expect(page.getByRole('button', { name: '新手教學' })).toBeVisible()
   await page.waitForLoadState('networkidle')
 
   expect(errors, errors.join('\n')).toEqual([])

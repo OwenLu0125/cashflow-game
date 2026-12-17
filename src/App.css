@@ -287,14 +287,6 @@ small { font-size: 12px; }
 @keyframes purchased { 0%, 43% { opacity: 0; transform: scale(1.55) rotate(-12deg); } 57%, 85% { opacity: 1; transform: scale(1) rotate(-7deg); } 100% { opacity: 0; } }
 @keyframes stamp-in { from { opacity: .65; scale: 1.12; } }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
-.hint-bubble { position: relative; align-self: flex-start; z-index: 5; margin: 0 0 6px 8px; }
-.hint-bubble::after { content: ""; position: absolute; bottom: -4px; left: 14px; width: 8px; height: 8px; rotate: 45deg; background: var(--color-paper); border: solid var(--color-gold); border-width: 0 1px 1px 0; pointer-events: none; }
-.hint-bubble > button { min-height: 26px; padding: 4px 9px; font-size: 12px; background: var(--color-paper); color: var(--color-ink); border-color: var(--color-gold); box-shadow: 0 2px 12px #100e226b; }
-.hint-bubble > button:hover:not(:disabled) { background: var(--color-gold); }
-.desktop .market .hint-1 { align-self: center; margin: 0 auto 0 0; }
-.desktop .market .hint-1::after { left: 50%; }
-.desktop .hint-2 { align-self: flex-end; margin-right: 8px; }
-.desktop .hint-2::after { left: auto; right: 14px; }
 .end-screen { position: relative; padding-block: 20px; grid-template-columns: minmax(0, 1fr); }
 .end-print { width: min(100%, 430px); }
 .end-receipt { border-bottom: 5px solid #c6b696; padding: 16px clamp(16px, 5vw, 25px); }
@@ -447,7 +439,6 @@ small { font-size: 12px; }
   .settlement-deductions .number, .settlement-final .number { min-width: 0; }
   .settlement-final { border: 0; padding: 0; }
 
-  .hint-bubble > button { min-height: 34px; }
 
 }
 

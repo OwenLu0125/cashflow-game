@@ -11,7 +11,6 @@ import { BreakFreeBar } from '../components/BreakFreeBar'
 import { Drawer } from '../components/Drawer'
 import { EventPanel } from '../components/EventPanel'
 import { EventTape } from '../components/EventTape'
-import { HintBubble } from '../components/HintBubble'
 import { Hud } from '../components/Hud'
 import { LoanSheet } from '../components/LoanSheet'
 import { Market } from '../components/Market'
@@ -23,12 +22,11 @@ import { MobileTable } from './MobileTable'
 
 const END_TURN_COOLDOWN_MS = 450
 
-export function PlayingTable({ liveView, beforeSettlement, actions, preview, onboarding, speed, cycleSpeed, onSettlementDismiss }: {
+export function PlayingTable({ liveView, beforeSettlement, actions, preview, speed, cycleSpeed, onSettlementDismiss }: {
   liveView: GameView
   beforeSettlement: GameView | null
   actions: GameActions
   preview: (index: number, assetId: string) => BuyPreview | null
-  onboarding: boolean
   speed: number
   cycleSpeed: () => void
   onSettlementDismiss?: () => void
@@ -40,14 +38,14 @@ export function PlayingTable({ liveView, beforeSettlement, actions, preview, onb
   const [selected, setSelected] = useState<number | null>(null)
   const [replacing, setReplacing] = useState<number | null>(null)
   const [sheet, setSheet] = useState<'loans' | 'offer' | null>(null)
-  const [hint, setHint] = useState(0)
   const [purchase, setPurchase] = useState<{ offer: BuyPreview; from?: DOMRect; previous: string[] } | null>(null)
   const [endTurnCoolingDown, setEndTurnCoolingDown] = useState(false)
   const endTurnTimer = useRef<number | undefined>(undefined)
   const tally = useRef<HTMLSpanElement>(null)
   const progressFill = useRef<HTMLDivElement>(null)
   const report = liveView.lastSettlement
-  const playback = useSettlementPlayback(report, speed, instant, onSettlementDismiss)
+  const [tutorialOpen, setTutorialOpen] = useState(false)
+  const playback = useSettlementPlayback(report, speed, instant, onSettlementDismiss, tutorialOpen)
   const settling = playback.visible && !playback.final
   const view = settling && beforeSettlement ? beforeSettlement : liveView
   const instantSettlement = instant || (playback.visible && playback.jump)
@@ -70,10 +68,8 @@ export function PlayingTable({ liveView, beforeSettlement, actions, preview, onb
     if (settling) lockEndTurn()
     playback.advance()
   }
-  function dismissHint() { setHint((step) => Math.min(3, step + 1)) }
   function act(action: () => void) {
     if (settling) return
-    dismissHint()
     action()
   }
   function selectOffer(index: number) {
@@ -90,7 +86,6 @@ export function PlayingTable({ liveView, beforeSettlement, actions, preview, onb
       if (sheet) closeSheet()
       else setSelected(null)
       setTab('board')
-      dismissHint()
       return
     }
     if (!offer.canBuy) return
@@ -120,7 +115,6 @@ export function PlayingTable({ liveView, beforeSettlement, actions, preview, onb
   function openLoans() {
     if (settling) return
     setSheet('loans')
-    dismissHint()
   }
   useHotkeys((key, target) => {
     if (key === 'escape') {
@@ -170,10 +164,8 @@ export function PlayingTable({ liveView, beforeSettlement, actions, preview, onb
       return true
     }
   })
-  const hintBubble = onboarding && view.turn === 1 && <HintBubble step={hint} dismiss={dismissHint}/>
-  const marketHint = !mobile && hint === 1
   const market = <Market view={view} mobile={mobile} selected={selected} onSelect={selectOffer} onBuy={buy} reroll={reroll}
-    instant={instantSettlement} hint={marketHint ? hintBubble : undefined}/>
+    instant={instantSettlement}/>
   const event = <EventPanel event={view.event} turn={view.turn} pending={pending} choose={choose} economy={mobile ? undefined : view.economy}/>
   const settlement = playback.visible && report && <SettlementShow key={report.turn}
     settlement={report} playback={playback} tally={tally}/>
@@ -182,19 +174,18 @@ export function PlayingTable({ liveView, beforeSettlement, actions, preview, onb
     purchased={purchased?.id ?? null} instant={instantSettlement} playback={playback} settlement={settlement}/>
   const drawerOffer = selected === null ? null : view.offers[selected]
   return <main className={`playing-table ${mobile ? 'mobile' : 'desktop'}${settling ? ' settling' : ''}`} onClickCapture={(event) => {
-    if (!settling) return
+    if (!settling || (event.target instanceof Element && event.target.closest('.tu-tools, .tu-panel'))) return
     event.preventDefault()
     event.stopPropagation()
     advanceSettlement()
   }}>
-    <Hud view={view} speed={speed} cycleSpeed={cycleSpeed} settlementVisible={playback.visible} showEconomy={mobile}/>
+    <Hud view={view} speed={speed} cycleSpeed={cycleSpeed} settlementVisible={playback.visible} showEconomy={mobile} setTutorialOpen={setTutorialOpen}/>
     <BreakFreeBar view={view} instant={instantSettlement} fillRef={progressFill} replay={settling && beforeSettlement ? {
       waiting: playback.waitingForProgress, duration: playback.progressDuration, progressAfter: liveView.progressBps,
     } : undefined}/>
     {mobile ? <MobileTable market={market} board={board} event={event} tab={settling ? 'board' : tab} onTab={setTab} pending={pending}/>
       : <DesktopTable market={market} board={board} event={event}/>}
     <EventTape log={view.log}/>
-    {!marketHint && hintBubble}
     <BottomBar view={view} loans={openLoans} settle={settle} instant={instantSettlement} settling={settling}
       endTurnLocked={sheet !== null || endTurnCoolingDown}/>
     {sheet === 'loans' && <LoanSheet view={view} close={closeSheet}

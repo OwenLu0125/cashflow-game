@@ -4,7 +4,7 @@ export function useHotkeys(handler: (key: string, target: HTMLElement) => boolea
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
       const target = event.target
-      if (!(target instanceof HTMLElement) || event.defaultPrevented || event.repeat ||
+      if (document.querySelector('.tu-panel[open]') || !(target instanceof HTMLElement) || event.defaultPrevented || event.repeat ||
         event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
         target.closest('input, textarea, select, [contenteditable="true"]')) return
       const key = event.key.toLowerCase()

@@ -1,3 +1,5 @@
+import { Tutorial } from '../tutorial/Tutorial'
+import { classic } from '../tutorial/classic'
 import { useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { GameButton } from './GameButton'
@@ -17,7 +19,7 @@ export function Drawer({ title, id, close, children }: { title: string; id?: str
     onCancel={(event) => { event.preventDefault(); close() }}
     onClick={(event) => { if (event.target === event.currentTarget) close() }}>
     <div className="drawer-inner">
-      <header className="panel-heading"><h2>{title}</h2><GameButton onClick={close} label="關閉">✕</GameButton></header>
+      <header className="panel-heading"><h2>{title}</h2><Tutorial course={classic}/><GameButton onClick={close} label="關閉">✕</GameButton></header>
       {children}
     </div>
   </dialog>

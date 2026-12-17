@@ -1,3 +1,5 @@
+import { Tutorial } from '../tutorial/Tutorial'
+import { classic } from '../tutorial/classic'
 import { SCENARIOS } from '../game/useGame'
 import type { ScenarioId } from '../game/useGame'
 import { ProfessionArt } from '../art/ProfessionArt'
@@ -26,6 +28,7 @@ export function TitleScreen({ start, scenario, resume, dismissNotice, confirming
       {resume && <GameButton className="primary title-start" id="btn-continue" onClick={resume}>繼續上一局</GameButton>}
       <GameButton className={resume ? 'title-start' : 'primary title-start'} id="btn-new-run" onClick={start}>開始新局 <span aria-hidden="true">▶</span></GameButton>
     </div>
+    <Tutorial course={classic} cover/>
     {confirming && <div className="title-save-prompt" role="group" aria-labelledby="save-overwrite-warning" data-testid="confirm-new-game">
       <p id="save-overwrite-warning">開始新局會覆蓋上一局進度</p>
       <div className="title-actions">
@@ -33,11 +36,11 @@ export function TitleScreen({ start, scenario, resume, dismissNotice, confirming
         <GameButton onClick={cancel} autoFocus>取消</GameButton>
       </div>
     </div>}
-    <section className="scenarios" aria-label="原型／QA 快速場景">
-      <h2>原型／QA 快速場景</h2>
+    <section className="scenarios" aria-label="練習場 · 快速開局">
+      <h2>練習場 · 快速開局</h2>
       <div>{SCENARIOS.map(({ id, label, blurb }) =>
         <GameButton key={id} id={`btn-scenario-${id}`} onClick={() => scenario(id)}><span title={blurb}>{label}</span></GameButton>)}</div>
     </section>
-    <p className="build-tag">Sprint 1 垂直切片開發中。</p>
+    <p className="build-tag">練習不影響正式存檔。隨時從「設定」重看教學。</p>
   </main>
 }

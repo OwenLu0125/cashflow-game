@@ -1,3 +1,5 @@
+import { Tutorial } from '../tutorial/Tutorial'
+import { revenge } from '../tutorial/revenge'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { revenge as R } from '../game/engine'
 import './revenge.css'
@@ -66,7 +68,7 @@ function Popup({title,close,children}:{title:string;close:()=>void;children:Reac
   return <dialog className="rv-log" ref={ref} onCancel={close} aria-label={title}
     onClick={e=>{if(e.target===e.currentTarget)close()}}>
     <div>
-      <header><h2>{title}</h2><button onClick={close} aria-label="關閉">✕</button></header>
+      <header><h2>{title}</h2><Tutorial course={revenge}/><button onClick={close} aria-label="關閉">✕</button></header>
       {children}
     </div>
   </dialog>
@@ -230,6 +232,7 @@ export function Revenge({exit}:{exit:()=>void}){
       <header className="rv-bar">
         <button onClick={back}>‹ {game?'封面':'其他模式'}</button>
         <b><i/> {game?'惡意收購':'CASHFLOW QUEST'}</b>
+        <Tutorial course={revenge} cover={!game}/>
         {game?<button onClick={()=>setLog(true)} data-testid="rv-log">收購紀錄 {game.owned.length}/4</button>:<small>劇情模式</small>}
       </header>
       {notice && <p role="alert">{notice}</p>}

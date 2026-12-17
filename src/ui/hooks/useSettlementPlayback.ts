@@ -30,7 +30,7 @@ function boardTimeline(lines: SettlementCardLine[]) {
 }
 
 export function useSettlementPlayback(
-  settlement: Settlement | null, speed: number, instant: boolean, onDismiss?: () => void,
+  settlement: Settlement | null, speed: number, instant: boolean, onDismiss?: () => void, paused = false,
 ) {
   const turn = settlement?.turn
   const [clock, setClock] = useState<{ turn: number; elapsed: number; taps: number }>()
@@ -46,7 +46,7 @@ export function useSettlementPlayback(
   const visible = turn !== undefined && dismissedTurn !== turn
 
   useEffect(() => {
-    if (!visible || turn === undefined) return
+    if (paused || !visible || turn === undefined) return
     if (final) {
       const timer = window.setTimeout(() => {
         setDismissedTurn(turn)
@@ -64,7 +64,7 @@ export function useSettlementPlayback(
         : { turn, elapsed: delta, taps: 0 })
     }, 16)
     return () => window.clearInterval(timer)
-  }, [visible, turn, final, rate, onDismiss])
+  }, [visible, turn, final, rate, onDismiss, paused])
 
   function setTaps(next: (current: number) => number) {
     if (turn === undefined) return

@@ -1,3 +1,5 @@
+import { Tutorial } from '../tutorial/Tutorial'
+import { classic } from '../tutorial/classic'
 import { useReducedMotion } from 'motion/react'
 import { useState } from 'react'
 import { ARCHETYPES } from '../game/archetypes'
@@ -27,6 +29,7 @@ export function EndScreen({ view, again, title, instant }: { view: GameView; aga
   const slotStart = won ? PRINT_MS : FADE_MS
   return <main className={`end-screen outcome-${result}${animated ? ' end-animating' : ''}`} data-testid="end-screen" data-status={result}
     onClick={() => setPlaying(false)}>
+    <Tutorial course={classic}/>
     {won && animated && <div className="confetti" aria-hidden="true">{Array.from({ length: 20 }, (_, index) => <i key={index}
       style={{ left: `${index * 5}%`, animationDelay: `${(index % 5) * .09}s` }}/>)}</div>}
     <div className={won && animated ? 'end-print printing' : 'end-print'} style={{ animationDuration: `${PRINT_MS}ms` }}>

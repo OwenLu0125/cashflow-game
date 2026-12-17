@@ -1,0 +1,108 @@
+import { expect, test } from '@playwright/test'
+import { watchErrors } from './helpers'
+
+for (const story of [false, true]) {
+  const route = story ? '/revenge/' : '/'
+  const key = story ? 'cq.revenge.v1' : 'cashflow-quest:save:v1'
+
+  test(route+' practice is reversible, and never creates a real save', async ({ page }) => {
+    const check = watchErrors(page)
+    await page.setViewportSize({ width: 320, height: 568 })
+    await page.goto(route)
+    await page.getByRole('button', { name: '新手教學' }).click()
+    const guide = page.getByRole('dialog', { name: '引導式教學' })
+    const actions = guide.locator('.tu-action')
+    const back = guide.getByRole('button', { name: /上一步/ })
+    for (let i = 1; i <= 5; i++) {
+      await expect(guide).toContainText('練習 '+i+' / 7')
+      await expect(actions.first()).toBeInViewport({ ratio: 1 })
+      await actions.first().click()
+    }
+    await page.setViewportSize({ width: 568, height: 320 })
+    await expect(guide).toContainText(story ? '50.28萬' : '房東漲租')
+    await expect(actions.last()).toBeInViewport({ ratio: 1 })
+    await expect(back).toBeInViewport({ ratio: 1 })
+    await actions.first().click()
+    await expect(guide.locator('dl')).toContainText(story ? '16.28萬' : '$2,750')
+    await back.click()
+    await actions.last().click()
+    await expect(guide.locator('dl')).toContainText(story ? '88%' : '−$570')
+    await guide.getByText('重新練習').click()
+    await expect(guide).toContainText('練習 1 / 7')
+    for (let i = 0; i < 6; i++) await actions.last().click()
+    await guide.getByText('完成教學').click()
+    await expect(guide).toHaveCount(0)
+    expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull()
+    check()
+  })
+
+  test(route+' both lessons stay available after hiding the shortcut and during a live game', async ({ page }) => {
+    const check = watchErrors(page)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(route)
+    const settings = page.getByRole('button', { name: '設定', exact: true })
+    const close = page.getByRole('button', { name: '關閉教學與設定' })
+    await settings.click()
+    await page.getByRole('checkbox', { name: /封面/ }).uncheck()
+    await close.click()
+    await page.reload()
+    await expect(page.getByRole('button', { name: '新手教學' })).toHaveCount(0)
+    if (story) {
+      await page.getByTestId('rv-start').click()
+      await page.getByTestId('rv-next').click()
+    } else {
+      await page.getByTestId('btn-new-run').click()
+      await settings.click()
+      await page.keyboard.press('Escape')
+      await page.getByTestId('profession-nurse').click()
+    }
+    const readSave = () => page.evaluate(k => localStorage.getItem(k), key)
+    const saved = await readSave()
+    expect(saved).not.toBeNull()
+    await settings.click()
+    await page.getByText('引導式教學').click()
+    await page.keyboard.press('e')
+    await page.keyboard.press('r')
+    await page.keyboard.press('l')
+    await page.locator('.tu-action').first().click()
+    await page.getByText('‹ 設定').click()
+    await page.getByText('說明式教學').click()
+    const select = page.getByLabel('查詢主題')
+    const topics = await select.locator('option').allTextContents()
+    for (let i = 0; i < topics.length; i++) {
+      await expect(page.locator('.tu-panel h3')).toHaveText(topics[i].replace(/^\d+\s*/, ''))
+      if (i+1 < topics.length) await page.getByText('下一題 ›').click()
+    }
+    await page.getByText('‹ 上一題').click()
+    await select.selectOption('0')
+    await expect(page.locator('.tu-panel h3')).toHaveText('怎麼贏？')
+    await close.click()
+    if (story) await expect(page.locator('.rv-turn span')).toContainText('2 /')
+    else await expect(page.getByTestId('hud-turn')).toHaveAttribute('data-value', '1')
+    await page.getByTestId(story ? 'rv-log' : 'btn-loans').click()
+    const original = page.getByRole('dialog', { name: story ? '收購紀錄' : '貸款', exact: true })
+    await original.getByRole('button', { name: '設定' }).click()
+    await page.getByText('說明式教學').click()
+    await page.keyboard.press('Escape')
+    await expect(original).toBeVisible()
+    expect(await readSave()).toEqual(saved)
+    check()
+  })
+}
+
+test('settings pause the last settlement until the player closes the tutorial', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.clock.install()
+  await page.goto('/')
+  await page.getByTestId('btn-scenario-pre-win').click()
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 500))
+  await page.getByTestId('btn-end-turn').click()
+  await page.getByRole('button', { name: '設定', exact: true }).click()
+  await page.getByText('引導式教學').click()
+  await page.clock.fastForward(10000)
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(page.getByTestId('end-screen')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.clock.fastForward(10000)
+  await expect(page.getByTestId('end-screen')).toBeVisible()
+})
