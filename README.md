@@ -4,6 +4,12 @@
 
 本倉庫 GitHub 名稱為 [`OwenLu0125/cashflow-game`](https://github.com/OwenLu0125/cashflow-game)（見 `docs/DECISIONS.md` D-001）。
 
+## 惡意收購
+
+[開啟商戰復仇篇](https://owenlu0125.github.io/cashflow-game/revenge/) · 從外送員到董事長，爭奪周家四大產業。進度與經典局分開儲存。
+
+本機開發時直接開啟 `/revenge/`。一般建置包含兩個入口。只更新商戰復仇篇時，執行 `PAGES_BASE=/cashflow-game/ npm run build -- --mode revenge`，僅將產生的 `dist/revenge/` 發布到 `gh-pages` 的 `revenge/` 下。
+
 ## 開發
 
 ```bash
