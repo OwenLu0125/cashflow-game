@@ -1,3 +1,5 @@
+import { Tutorial } from '../tutorial/Tutorial'
+import { classic } from '../tutorial/classic'
 import { useEffect, useRef, useState } from 'react'
 import type { GameView } from '../game/useGame'
 import { money, signed } from '../format'
@@ -34,12 +36,13 @@ export function EconomyPreview({ economy, compact = false }: { economy: GameView
   </div>
 }
 
-export function Hud({ view, speed, cycleSpeed, settlementVisible, showEconomy }: {
+export function Hud({ view, speed, cycleSpeed, settlementVisible, showEconomy, setTutorialOpen }: {
   view: GameView
   speed: number
   cycleSpeed: () => void
   settlementVisible: boolean
   showEconomy: boolean
+  setTutorialOpen: (open: boolean) => void
 }) {
   const { turn, maxTurns, economy, profession, cash } = view
   return <header className="hud">
@@ -51,5 +54,6 @@ export function Hud({ view, speed, cycleSpeed, settlementVisible, showEconomy }:
     </div>
     <span className="profession-chip">{profession.name}</span>
     <GameButton id="btn-anim-speed" className="speed-chip" onClick={cycleSpeed} label={`演出速度 ${speed ? `${speed}×` : '即時'}`}><span>演出速度 </span>{speed ? `${speed}×` : '即時'}</GameButton>
+    <Tutorial course={classic} onOpenChange={setTutorialOpen}/>
   </header>
 }

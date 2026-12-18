@@ -1,0 +1,64 @@
+.tu-tools { display:flex; align-items:center; gap:8px; flex:none; }
+.tu-tools button { display:flex; align-items:center; justify-content:center; gap:6px; min-height:40px; min-width:38px; padding:6px 12px; border:1px solid #ffffff36; border-radius:6px; font-size:14px; color:inherit; background:#ffffff08; white-space:nowrap; }
+.tu-tools .tu-shortcut { color:#ffda93; border-color:#ebbf715e; background:#ffc36d0d; font-weight:800; }
+.tu-tools button:hover { background:#ffffff18; }
+.profession-screen>.tu-tools { float:right; }
+.title-screen>.tu-tools { margin-top:-10px; }
+.end-screen>.tu-tools { justify-self:center; }
+body:has(.tu-panel[open]) { overflow:hidden; }
+.tu-panel {
+  --accent:#ffd27c; --surface:#272144; --ink:#fbf4e7; --sub:#c8c2d9; --action:#ffc664; --btn-text:#2a193e;
+  margin:auto; width:min(470px,94vw); max-width:94vw; max-height:96dvh; color:var(--ink);
+  background:linear-gradient(145deg,#302750 0%,#19172c 84%); padding:clamp(16px,4vw,26px);
+  border-radius:16px; border:1px solid #ffffff30; box-shadow:0 12px 80px #000a; overscroll-behavior:contain;
+  font:500 16px/1.6 var(--font-sans, sans-serif); color-scheme:dark;
+}
+.tu-panel.tu-revenge {
+  --surface:#191f29; --ink:#f8efe1; --accent:#f4cb91; --sub:#cbc6c4; --action:#b92f29; --btn-text:white;
+  background:radial-gradient(ellipse at top right,#3e1c1d,transparent 62%),#10141b; border-radius:9px;
+}
+.tu-panel::backdrop { background:#03050bd6; }
+.tu-panel[open],.tu-modes,.tu-content { display:grid; gap:16px; }
+.tu-panel header,.tu-panel footer,.tu-panel label { display:flex; align-items:center; gap:12px; }
+.tu-panel footer { justify-content:space-between; }
+.tu-panel h2 { flex:1; font-size:18px; font-weight:850; outline:none; }
+.tu-panel h3 { font-size:clamp(19px,5vw,25px); line-height:1.35; font-weight:900; margin:6px 0 10px; text-wrap:balance; }
+.tu-revenge h3 { font-family:'Noto Serif TC',serif; }
+.tu-panel button,.tu-panel select { border-radius:6px; min-height:42px; border:1px solid #ffffff2b; padding:6px 12px; font-weight:700; font-size:14px; touch-action:manipulation; }
+.tu-panel button:enabled:hover { border-color:var(--accent); filter:brightness(1.12); }
+.tu-panel button:disabled { opacity:.45; }
+.tu-panel small { color:var(--accent); font-size:13px; font-weight:700; letter-spacing:.05em; }
+.tu-panel select { width:100%; background:var(--surface); color:var(--accent); }
+.tu-panel label { min-height:40px; color:var(--sub); font-size:14px; cursor:pointer; }
+.tu-panel input { accent-color:var(--accent); width:18px; height:18px; }
+.tu-modes button { padding:16px; text-align:left; font-weight:400; background:var(--surface); color:var(--sub); }
+.tu-modes strong { display:block; color:var(--ink); font-size:19px; margin-bottom:4px; }
+.tu-modes strong::after { content:'→'; color:var(--accent); float:right; }
+.tu-modes button:first-child { background:#ffbc5d0e; border-color:#ffce8170; }
+.tu-tip { padding:12px 15px; background:#0003; border-left:2px solid var(--accent); color:var(--sub); font-size:15px; }
+@media(max-width:767px) {
+  .hud .tu-settings { padding:4px; font-size:12px; }
+  .hud .tu-settings svg { display:none; }
+  .hud .cash .number { font-size:clamp(15px,5.5vw,24px); }
+}
+@media(max-width:370px) {
+  .hud .economy { flex-direction:column; line-height:1.15; }
+  .hud .economy>span[aria-hidden] { display:none; }
+}
+@media(max-height:650px), (max-width:360px) {
+  .tu-panel[open],.tu-modes,.tu-content { gap:8px; }
+  .tu-panel { padding:12px; font-size:14px; line-height:1.45; }
+  .tu-panel h3 { font-size:18px; margin:4px 0; }
+  .tu-panel button,.tu-panel select { min-height:36px; padding:5px 9px; }
+  .tu-tip { font-size:14px; padding:7px 10px; }
+}
+@media(max-height:490px) and (min-width:530px) {
+  .tu-panel { width:min(760px,96vw); }
+  .tu-content,.tu-modes { grid-template-columns:1fr 1fr; align-items:center; }
+  .tu-modes button { height:100%; }
+  .tu-panel header,.tu-panel footer { gap:6px; }
+}
+@media(max-height:460px) {
+  .tu-panel[open],.tu-content { gap:6px; }
+  .tu-panel { padding:9px 12px; }
+}

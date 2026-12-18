@@ -1,3 +1,5 @@
+import { Tutorial } from '../tutorial/Tutorial'
+import { classic } from '../tutorial/classic'
 import { useRef, useState } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import { PROFESSIONS } from '../game/viewModel'
@@ -24,6 +26,7 @@ export function ProfessionSelect({ choose, back }: { choose: (id: string) => voi
     }
   })
   return <main className="profession-screen">
+    <Tutorial course={classic}/>
     <GameButton id="btn-back" onClick={back}>← 回標題</GameButton>
     <h1>選擇你的職業</h1>
     <div className="profession-grid">

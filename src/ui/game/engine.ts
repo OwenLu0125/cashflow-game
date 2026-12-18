@@ -4,6 +4,7 @@
  */
 export {
   DEFAULT_CONFIG,
+  revenge,
   archetypeOutcome,
   availableActions,
   baselinePassiveIncome,

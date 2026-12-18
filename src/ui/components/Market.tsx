@@ -1,12 +1,11 @@
 import { useRef, useState } from 'react'
-import type { ReactNode } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import type { GameView } from '../game/useGame'
 import { GameButton } from './GameButton'
 import { MarketCard, OfferActions, OfferPreview } from './MarketCard'
 import { money } from '../format'
 
-export function Market({ view, mobile, selected, onSelect, onBuy, reroll, instant, hint }: {
+export function Market({ view, mobile, selected, onSelect, onBuy, reroll, instant }: {
   view: GameView
   mobile: boolean
   selected: number | null
@@ -14,7 +13,6 @@ export function Market({ view, mobile, selected, onSelect, onBuy, reroll, instan
   onBuy: (index: number) => void
   reroll: () => void
   instant: boolean
-  hint?: ReactNode
 }) {
   const reduced = useReducedMotion()
   const rail = useRef<HTMLDivElement>(null)
@@ -22,7 +20,6 @@ export function Market({ view, mobile, selected, onSelect, onBuy, reroll, instan
   return <section className="market panel" aria-label="機會市場">
     <header className="panel-heading">
       <h2>機會市場 <small>本月</small></h2>
-      {hint}
       <GameButton id="btn-reroll" onClick={reroll}
         reason={view.canReroll ? undefined : view.settleBlockedReason ?? '現金不足'}>重抽 {money(view.rerollCost)}</GameButton>
     </header>
