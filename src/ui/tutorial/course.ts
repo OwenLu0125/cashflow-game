@@ -1,17 +1,13 @@
-// A path contains only rehearsal choices. Replaying a prefix gives exact undo
-// without ever invoking the live game's actions or save adapter.
-export interface Lesson {
-  title: string
-  text: string
-  facts: [string, string][]
-  actions: (string | { index: number; label: string })[]
-}
+import type { ComponentType } from 'react'
+
+export type GuideControls = { close: () => void; settings: () => void }
 
 export interface Course {
   id: 'classic' | 'revenge'
   name: string
   intro: string
-  steps: number
-  lesson: (path: number[]) => Lesson
+  Guide: ComponentType<GuideControls>
   topics: [string, string, string][]
 }
+
+export const button = (id: string) => '[data-testid="'+id+'"]'

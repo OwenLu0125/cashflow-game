@@ -5,36 +5,6 @@ import './tutorial.css'
 
 type Screen = 'settings' | 'guide' | 'manual'
 
-function Guide({ course, close }: { course: Course; close: () => void }) {
-  const [path, setPath] = useState<number[]>([])
-  const lesson = course.lesson(path)
-  const done = !lesson.actions.length
-  return <>
-    <div className="tu-progress" aria-hidden="true">
-      {Array.from({ length: course.steps }, (_, i) => <span key={i} className={i <= path.length ? 'lit' : ''}/>)}
-    </div>
-    <div className="tu-content" aria-live="polite" aria-atomic="true">
-      <div className="tu-copy">
-        <small>練習 {path.length+1} / {course.steps} · 不影響存檔</small>
-        <h3>{lesson.title}</h3>
-        <p>{lesson.text}</p>
-      </div>
-      <div className="tu-play">
-        <dl>{lesson.facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-        {lesson.actions.map((action, i) =>
-          <button className="tu-action" key={i} onClick={() => setPath([...path, typeof action === 'string' ? i : action.index])}>
-            {typeof action === 'string' ? action : action.label}
-          </button>)}
-        {done && <button className="tu-action" onClick={close}>完成教學</button>}
-      </div>
-    </div>
-    <footer>
-      <button disabled={!path.length} onClick={() => setPath(path.slice(0, -1))}>‹ 上一步</button>
-      <button disabled={!path.length} onClick={() => setPath([])}>重新練習</button>
-    </footer>
-  </>
-}
-
 function Manual({ course, close }: { course: Course; close: () => void }) {
   const [index, setIndex] = useState(0)
   const [title, text, tip] = course.topics[index]
@@ -59,10 +29,10 @@ function Manual({ course, close }: { course: Course; close: () => void }) {
   </>
 }
 
-function Panel({ course, initial, close, shortcut, toggle }: {
-  course: Course; initial: Screen; close: () => void; shortcut: boolean; toggle: () => void
+function Panel({ course, guide, close, shortcut, toggle }: {
+  course: Course; guide: () => void; close: () => void; shortcut: boolean; toggle: () => void
 }) {
-  const [screen, setScreen] = useState(initial)
+  const [screen, setScreen] = useState<'settings' | 'manual'>('settings')
   const ref = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => {
@@ -76,14 +46,14 @@ function Panel({ course, initial, close, shortcut, toggle }: {
     <header>
       {screen !== 'settings' && <button onClick={() => setScreen('settings')}>‹ 設定</button>}
       <h2 id="tu-heading" tabIndex={-1} ref={heading}>
-        {screen === 'settings' ? '設定' : screen === 'guide' ? '引導式教學' : '說明式教學'}
+        {screen === 'settings' ? '設定' : '說明式教學'}
       </h2>
       <button aria-label="關閉教學與設定" onClick={close}>✕</button>
     </header>
     {screen === 'settings' ? <>
       <small>{course.name} ／ 新手教學</small>
       <div className="tu-modes">
-        <button onClick={() => setScreen('guide')}>
+        <button onClick={guide}>
           <strong>引導式教學</strong>{course.intro}
         </button>
         <button onClick={() => setScreen('manual')}>
@@ -91,7 +61,7 @@ function Panel({ course, initial, close, shortcut, toggle }: {
         </button>
       </div>
       <label><input type="checkbox" checked={shortcut} onChange={toggle}/>在封面顯示「新手教學」捷徑</label>
-    </> : screen === 'guide' ? <Guide course={course} close={close}/> : <Manual course={course} close={close}/>}
+    </> : <Manual course={course} close={close}/>}
   </dialog>
 }
 
@@ -120,7 +90,9 @@ export function Tutorial({ course, cover = false, onOpenChange }: {
         <path d="M3 6h3m6 0h9M3 18h9m6 0h3"/><circle cx="9" cy="6" r="3"/><circle cx="15" cy="18" r="3"/>
       </svg><span>設定</span>
     </button>
-    {screen && createPortal(<Panel initial={screen} course={course} close={() => open(null)}
-      shortcut={shortcut} toggle={toggle}/>, document.body)}
+    {screen && createPortal(screen === 'guide'
+      ? <course.Guide close={() => open(null)} settings={() => open('settings')}/>
+      : <Panel guide={() => open('guide')} course={course} close={() => open(null)}
+          shortcut={shortcut} toggle={toggle}/>, document.body)}
   </div>
 }

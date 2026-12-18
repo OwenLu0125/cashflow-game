@@ -22,10 +22,11 @@ import { MobileTable } from './MobileTable'
 
 const END_TURN_COOLDOWN_MS = 450
 
-export function PlayingTable({ liveView, beforeSettlement, actions, preview, speed, cycleSpeed, onSettlementDismiss }: {
+export function PlayingTable({ liveView, beforeSettlement, actions, preview, speed, cycleSpeed, onSettlementDismiss, practice }: {
   liveView: GameView
   beforeSettlement: GameView | null
-  actions: GameActions
+  actions: Pick<GameActions, 'buy' | 'move' | 'sell' | 'reroll' | 'borrow' | 'repay' | 'resolveEvent' | 'settle'>
+  practice?: { tab: 'market' | 'board' | 'event'; preview?: number; loans?: boolean; report?: boolean }
   preview: (index: number, assetId: string) => BuyPreview | null
   speed: number
   cycleSpeed: () => void
@@ -34,18 +35,18 @@ export function PlayingTable({ liveView, beforeSettlement, actions, preview, spe
   const mobile = useMediaQuery()
   const reduced = useReducedMotion()
   const instant = !speed || !!reduced
-  const [tab, setTab] = useState<'market' | 'board' | 'event'>('market')
-  const [selected, setSelected] = useState<number | null>(null)
+  const [tab, setTab] = useState<'market' | 'board' | 'event'>(practice?.tab ?? 'market')
+  const [selected, setSelected] = useState<number | null>(practice?.preview ?? null)
   const [replacing, setReplacing] = useState<number | null>(null)
-  const [sheet, setSheet] = useState<'loans' | 'offer' | null>(null)
+  const [sheet, setSheet] = useState<'loans' | 'offer' | null>(practice?.loans ? 'loans' : mobile && practice?.preview !== undefined ? 'offer' : null)
   const [purchase, setPurchase] = useState<{ offer: BuyPreview; from?: DOMRect; previous: string[] } | null>(null)
   const [endTurnCoolingDown, setEndTurnCoolingDown] = useState(false)
   const endTurnTimer = useRef<number | undefined>(undefined)
   const tally = useRef<HTMLSpanElement>(null)
   const progressFill = useRef<HTMLDivElement>(null)
-  const report = liveView.lastSettlement
+  const report = practice && !practice.report ? null : liveView.lastSettlement
   const [tutorialOpen, setTutorialOpen] = useState(false)
-  const playback = useSettlementPlayback(report, speed, instant, onSettlementDismiss, tutorialOpen)
+  const playback = useSettlementPlayback(report, speed, instant, onSettlementDismiss, tutorialOpen || !!practice)
   const settling = playback.visible && !playback.final
   const view = settling && beforeSettlement ? beforeSettlement : liveView
   const instantSettlement = instant || (playback.visible && playback.jump)
@@ -174,7 +175,7 @@ export function PlayingTable({ liveView, beforeSettlement, actions, preview, spe
     purchased={purchased?.id ?? null} instant={instantSettlement} playback={playback} settlement={settlement}/>
   const drawerOffer = selected === null ? null : view.offers[selected]
   return <main className={`playing-table ${mobile ? 'mobile' : 'desktop'}${settling ? ' settling' : ''}`} onClickCapture={(event) => {
-    if (!settling || (event.target instanceof Element && event.target.closest('.tu-tools, .tu-panel'))) return
+    if (!settling || (event.target instanceof Element && event.target.closest('.tu-tools, .tu-panel, .walk'))) return
     event.preventDefault()
     event.stopPropagation()
     advanceSettlement()

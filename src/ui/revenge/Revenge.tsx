@@ -203,13 +203,16 @@ function Table({s,play,back}:{s:R.State;play:(s:R.State)=>void;back:()=>void}){
     </div>
   </>
 }
-export function Revenge({exit}:{exit:()=>void}){
-  const [raw,setRaw]=useState(read)
-  const [game,setGame]=useState<R.State|null>(null)
-  const [log,setLog]=useState(false)
+type Practice = { game: R.State | null; play: (next: R.State) => void; log: boolean }
+export function Revenge({exit,practice}:{exit:()=>void;practice?:Practice}){
+  const [raw,setRaw]=useState(() => practice ? null : read())
+  const [session,setGame]=useState<R.State|null>(null)
+  const game=practice ? practice.game : session
+  const [log,setLog]=useState(practice?.log ?? false)
   const [notice,setNotice]=useState('')
   const lock=useRef(0)
   function play(s:R.State){
+    if(practice) return practice.play(s)
     if(performance.now()<lock.current) return
     const next=JSON.stringify(s.path)
     try {
