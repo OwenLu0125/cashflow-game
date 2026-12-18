@@ -11,7 +11,7 @@ export default defineConfig(({ mode }) => ({
   build: {
     assetsDir: mode === 'revenge' ? 'revenge/assets' : 'assets',
     rolldownOptions: {
-      input: mode === 'revenge' ? ['revenge/index.html'] : ['index.html', 'revenge/index.html'],
+      input: mode === 'revenge' ? ['revenge/index.html'] : ['index.html', 'revenge/index.html', 'dawn/index.html', 'relay/index.html', 'echo/index.html'],
     },
   },
   test: {
